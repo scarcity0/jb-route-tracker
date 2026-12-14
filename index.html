@@ -48,6 +48,11 @@
       background: #0b1120;
     }
 
+    /* Optional Night Driving Filter applied ONLY to OpenStreetMap tiles */
+    .night-map-tiles .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
+    }
+
     /* Custom subtle sector labels on the map */
     .sector-label {
       background: rgba(15, 23, 42, 0.85);
@@ -208,6 +213,12 @@
       </svg>
       <span class="text-[9px] font-semibold text-slate-400 mt-0.5">ZONES</span>
     </button>
+
+    <!-- Toggle Night / Day Map Style -->
+    <button id="toggleMapThemeBtn" type="button" title="Switch Night/Day Map" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-emerald-400 transition">
+      <span id="mapThemeIcon" class="text-sm leading-none">🌙</span>
+      <span id="mapThemeLabel" class="text-[9px] font-semibold text-slate-400 mt-1">NIGHT</span>
+    </button>
   </div>
 
   <!-- BOTTOM ACTION BAR -->
@@ -339,26 +350,26 @@
      * tailored to malls/hubs (1.5km - 2.2km) vs wider districts/towns (3.0km - 8.5km).
      */
     const JB_SECTORS = [
-      { id: 'mount-austin', name: 'Mount Austin', lat: 1.5635, lng: 103.7781, coreRadius: 2200 },
-      { id: 'johor-jaya', name: 'Johor Jaya', lat: 1.5396, lng: 103.7932, coreRadius: 2200 },
+      { id: 'mount-austin', name: 'Mount Austin', lat: 1.5639, lng: 103.7768, coreRadius: 2200 },
+      { id: 'johor-jaya', name: 'Johor Jaya', lat: 1.5398, lng: 103.7975, coreRadius: 2200 },
       { id: 'senai', name: 'Senai', lat: 1.6006, lng: 103.6419, coreRadius: 3500 },
-      { id: 'kempas', name: 'Kempas', lat: 1.5312, lng: 103.7115, coreRadius: 2400 },
-      { id: 'bukit-indah', name: 'Bukit Indah', lat: 1.4815, lng: 103.6559, coreRadius: 2200 },
+      { id: 'kempas', name: 'Kempas', lat: 1.5358, lng: 103.7042, coreRadius: 2400 },
+      { id: 'bukit-indah', name: 'Bukit Indah', lat: 1.4811, lng: 103.6561, coreRadius: 2200 },
       { id: 'paradigm-mall', name: 'Paradigm Mall', lat: 1.5150, lng: 103.6860, coreRadius: 1500 },
-      { id: 'sutera-mall', name: 'Sutera Mall', lat: 1.5156, lng: 103.6687, coreRadius: 1500 },
-      { id: 'jb-sentral', name: 'JB Sentral', lat: 1.4631, lng: 103.7634, coreRadius: 1800 },
-      { id: 'midvalley-southkey', name: 'Mid Valley Southkey', lat: 1.5015, lng: 103.7766, coreRadius: 1600 },
-      { id: 'toppen', name: 'Toppen', lat: 1.5492, lng: 103.7966, coreRadius: 1600 },
-      { id: 'ksl-city-mall', name: 'KSL City Mall', lat: 1.4856, lng: 103.7623, coreRadius: 1500 },
-      { id: 'larkin-sentral', name: 'Larkin Sentral', lat: 1.4956, lng: 103.7436, coreRadius: 1700 },
-      { id: 'danga-bay', name: 'Danga Bay', lat: 1.4728, lng: 103.7263, coreRadius: 2000 },
-      { id: 'medini', name: 'Medini', lat: 1.4256, lng: 103.6358, coreRadius: 2400 },
-      { id: 'silc', name: 'SILC', lat: 1.4485, lng: 103.5975, coreRadius: 2200 },
-      { id: 'gelang-patah', name: 'Gelang Patah', lat: 1.4494, lng: 103.5882, coreRadius: 2800 },
-      { id: 'forest-city-tf-kupang', name: 'Forest City & TF Kupang', lat: 1.3780, lng: 103.5930, coreRadius: 4800 },
-      { id: 'pekan-nenas', name: 'Pekan Nenas', lat: 1.5101, lng: 103.5141, coreRadius: 3500 },
-      { id: 'pontian', name: 'Pontian', lat: 1.4867, lng: 103.3890, coreRadius: 4500 },
-      { id: 'desaru-pengerang', name: 'Desaru & Pengerang', lat: 1.4500, lng: 104.2200, coreRadius: 9500 }
+      { id: 'sutera-mall', name: 'Sutera Mall', lat: 1.5162, lng: 103.6669, coreRadius: 1500 },
+      { id: 'jb-sentral', name: 'JB Sentral', lat: 1.4631, lng: 103.7652, coreRadius: 1800 },
+      { id: 'midvalley-southkey', name: 'Mid Valley Southkey', lat: 1.5008, lng: 103.7764, coreRadius: 1600 },
+      { id: 'toppen', name: 'Toppen', lat: 1.5516, lng: 103.7959, coreRadius: 1600 },
+      { id: 'ksl-city-mall', name: 'KSL City Mall', lat: 1.4856, lng: 103.7621, coreRadius: 1500 },
+      { id: 'larkin-sentral', name: 'Larkin Sentral', lat: 1.4956, lng: 103.7433, coreRadius: 1700 },
+      { id: 'danga-bay', name: 'Danga Bay', lat: 1.4735, lng: 103.7244, coreRadius: 2000 },
+      { id: 'medini', name: 'Medini', lat: 1.4258, lng: 103.6352, coreRadius: 2400 },
+      { id: 'silc', name: 'SILC', lat: 1.4485, lng: 103.6062, coreRadius: 2200 },
+      { id: 'gelang-patah', name: 'Gelang Patah', lat: 1.4491, lng: 103.5897, coreRadius: 2800 },
+      { id: 'forest-city-tf-kupang', name: 'Forest City & TF Kupang', lat: 1.3396, lng: 103.5917, coreRadius: 4800 },
+      { id: 'pekan-nenas', name: 'Pekan Nenas', lat: 1.5103, lng: 103.5141, coreRadius: 3500 },
+      { id: 'pontian', name: 'Pontian', lat: 1.4867, lng: 103.3894, coreRadius: 4500 },
+      { id: 'desaru-pengerang', name: 'Desaru & Pengerang', lat: 1.5476, lng: 104.2587, coreRadius: 9500 }
     ];
 
     // Configuration constants
@@ -381,6 +392,7 @@
       sessions: [],            // Completed idle wait sessions
       demoMode: false,
       showZones: true,
+      nightMap: true,
       autoFollow: true,
       wakeLock: null,
       confirmResetPending: false
@@ -485,10 +497,12 @@
         zoomControl: false
       });
 
-      // High-contrast dark basemap suitable for day/night driving
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap &copy; CARTO',
-        subdomains: 'abcd',
+      // Enable night filter by default on OpenStreetMap tiles
+      document.getElementById('map').classList.add('night-map-tiles');
+
+      // Standard OpenStreetMap tiles (100% free, zero API keys required)
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19
       }).addTo(map);
 
@@ -1080,6 +1094,26 @@
           analyzeSectors(state.currentPos.lat, state.currentPos.lng);
         }
         showToast(state.showZones ? 'Sector zones shown' : 'Sector zones hidden');
+      });
+
+      // Toggle Night / Day OpenStreetMap Tile Theme
+      document.getElementById('toggleMapThemeBtn').addEventListener('click', () => {
+        state.nightMap = !state.nightMap;
+        const mapEl = document.getElementById('map');
+        const iconEl = document.getElementById('mapThemeIcon');
+        const labelEl = document.getElementById('mapThemeLabel');
+
+        if (state.nightMap) {
+          mapEl.classList.add('night-map-tiles');
+          iconEl.textContent = '🌙';
+          labelEl.textContent = 'NIGHT';
+          showToast('Night driving map mode');
+        } else {
+          mapEl.classList.remove('night-map-tiles');
+          iconEl.textContent = '☀️';
+          labelEl.textContent = 'DAY';
+          showToast('Standard day street map mode');
+        }
       });
 
       // Wake Lock Toggle
