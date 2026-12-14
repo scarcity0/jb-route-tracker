@@ -4,12 +4,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>JB Sector & 7km Radius Tracker</title>
+  <title>JB Route & Idle Sector Tracker</title>
 
   <!-- Google Font: Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -26,12 +26,12 @@
     };
   </script>
 
-  <!-- Leaflet CSS & JS CDN -->
+  <!-- Leaflet CSS & JS CDN (Instant Zero-Setup Map Engine) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 
   <style>
-    /* Ensure full-screen layout without unwanted scrolling */
+    /* Full-viewport mobile cockpit layout */
     html, body {
       height: 100%;
       margin: 0;
@@ -41,7 +41,9 @@
       -webkit-tap-highlight-color: transparent;
     }
 
-    #map {
+    #leafletMap, #googleMap {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       z-index: 1;
@@ -49,37 +51,40 @@
     }
 
     /* Optional Night Driving Filter applied ONLY to OpenStreetMap tiles */
-    .night-map-tiles .leaflet-tile-pane {
+    .night-osm-tiles .leaflet-tile-pane {
       filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%);
     }
 
-    /* Custom subtle sector labels on the map */
-    .sector-label {
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(148, 163, 184, 0.3);
+    /* Sector polygon center labels on Leaflet */
+    .sector-poly-label {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.35);
       color: #e2e8f0;
       font-family: 'Inter', sans-serif;
-      font-size: 11px;
-      font-weight: 600;
+      font-size: 10.5px;
+      font-weight: 700;
       padding: 2px 6px;
       border-radius: 6px;
       white-space: nowrap;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
       pointer-events: none;
+      transform: translate(-50%, -50%);
     }
 
-    .sector-label-active {
-      background: rgba(245, 158, 11, 0.95);
+    .sector-poly-label.is-inside {
+      background: rgba(245, 158, 11, 0.96);
       border-color: #fef08a;
-      color: #0f172a;
-      font-weight: 800;
+      color: #090d16;
+      font-weight: 900;
+      font-size: 11px;
+      z-index: 900 !important;
     }
 
-    .sector-label-in7km {
-      background: rgba(14, 165, 233, 0.9);
+    .sector-poly-label.is-within5km {
+      background: rgba(14, 165, 233, 0.92);
       border-color: #bae6fd;
       color: #082f49;
-      font-weight: 700;
+      font-weight: 800;
     }
 
     /* Pulsing live GPS vehicle dot */
@@ -89,7 +94,7 @@
       background: #38bdf8;
       border: 3px solid #ffffff;
       border-radius: 9999px;
-      box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.35), 0 0 16px rgba(14, 165, 233, 0.9);
+      box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.35), 0 0 16px rgba(14, 165, 233, 0.95);
       transition: background-color 0.3s ease;
     }
 
@@ -98,7 +103,7 @@
       box-shadow: 0 0 0 8px rgba(245, 158, 11, 0.38), 0 0 20px rgba(245, 158, 11, 0.95);
     }
 
-    /* Custom scrollbar for horizontal pill lists and drawers */
+    /* Hide scrollbars cleanly */
     .no-scrollbar::-webkit-scrollbar {
       display: none;
     }
@@ -107,9 +112,8 @@
       scrollbar-width: none;
     }
 
-    /* Leaflet dark control tweaks */
     .leaflet-control-attribution {
-      background: rgba(15, 23, 42, 0.7) !important;
+      background: rgba(15, 23, 42, 0.72) !important;
       color: #64748b !important;
       font-size: 9px !important;
     }
@@ -120,26 +124,32 @@
 </head>
 <body class="text-slate-100 font-sans select-none">
 
-  <!-- Full-Screen Map Container -->
-  <div id="map"></div>
+  <!-- DUAL MAP CONTAINERS -->
+  <div id="leafletMap" class="night-osm-tiles"></div>
+  <div id="googleMap" class="hidden"></div>
 
-  <!-- TOP HUD: Glanceable Sector & Idle Status Card -->
+  <!-- TOP HUD: Glanceable Sector Polygon & Idle Status Card -->
   <header class="fixed top-0 left-0 right-0 z-20 p-2.5 sm:p-4 pointer-events-none">
     <div class="max-w-xl mx-auto bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-2xl shadow-2xl p-3.5 pointer-events-auto">
       
-      <!-- Top Row: Status Badge + Speed + Wake Lock & GPS Signal -->
-      <div class="flex items-center justify-between gap-2 mb-2">
-        <div class="flex items-center gap-2">
-          <span id="statusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold tracking-wide uppercase bg-sky-500/20 text-sky-300 border border-sky-500/40">
+      <!-- Top Row: Driving/Idle Badge + Engine Badge + Speed + Screen Awake -->
+      <div class="flex items-center justify-between gap-1.5 mb-2">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span id="statusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold tracking-wide uppercase bg-sky-500/20 text-sky-300 border border-sky-500/40">
             <span id="statusDot" class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
             <span id="statusText">SEARCHING GPS</span>
           </span>
+
+          <span id="engineBadge" class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+            OSM MAP
+          </span>
+
           <span id="modeBadge" class="hidden px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-purple-500/25 text-purple-300 border border-purple-500/40">
-            DEMO MODE
+            DEMO
           </span>
         </div>
 
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 shrink-0">
           <!-- Speed Readout -->
           <div class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300">
             <span id="speedDisplay" class="text-white font-bold">0</span> km/h
@@ -147,7 +157,6 @@
           <!-- Wake Lock Toggle -->
           <button id="wakeLockBtn" type="button" title="Keep Screen Awake" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-700 text-xs font-semibold text-slate-300 transition flex items-center gap-1">
             <span id="wakeLockIcon">☀️</span>
-            <span class="hidden sm:inline">Screen</span>
           </button>
         </div>
       </div>
@@ -155,17 +164,17 @@
       <!-- Main Sector Readout & Live Idle Timer -->
       <div class="flex items-center justify-between gap-3">
         <div class="min-w-0 flex-1">
-          <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Current JB Sector</p>
-          <h1 id="currentSectorTitle" class="text-xl sm:text-2xl font-extrabold text-white truncate leading-tight">
+          <p id="sectorStatusLabel" class="text-[11px] uppercase tracking-wider font-bold text-slate-400">Current JB Sector</p>
+          <h1 id="currentSectorTitle" class="text-xl sm:text-2xl font-black text-white truncate leading-tight">
             Locating Position...
           </h1>
           <p id="currentSectorSub" class="text-xs text-slate-400 truncate mt-0.5">
-            Enable GPS or tap Demo to test sectors
+            Enable GPS or tap Demo / Test to jump to Kempas & JB sectors
           </p>
         </div>
 
         <!-- Idle Wait Timer Box -->
-        <div id="idleTimerBox" class="shrink-0 text-right bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 min-w-[96px]">
+        <div id="idleTimerBox" class="shrink-0 text-right bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 min-w-[94px]">
           <p class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Idle Wait</p>
           <p id="idleTimerDisplay" class="text-xl sm:text-2xl font-extrabold font-mono text-slate-300 leading-tight">
             00:00
@@ -173,12 +182,12 @@
         </div>
       </div>
 
-      <!-- 7 km Radius Sector Coverage Strip -->
+      <!-- 5.0 km Radius Sector Polygon Reach Strip -->
       <div class="mt-3 pt-2.5 border-t border-slate-800">
         <div class="flex items-center justify-between mb-1.5">
           <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
             <span class="inline-block w-2.5 h-2.5 rounded-full border-2 border-sky-400 bg-sky-400/20"></span>
-            Sectors Inside 7.0 km Ring (<span id="inRadiusCount">0</span>)
+            Sectors Within 5.0 km Ring (<span id="inRadiusCount">0</span>)
           </span>
           <span id="gpsAccuracyText" class="text-[10px] text-slate-500 font-medium">±-- m</span>
         </div>
@@ -189,9 +198,29 @@
     </div>
   </header>
 
-  <!-- RIGHT FLOATING MAP CONTROLS -->
-  <div class="fixed right-3 bottom-36 sm:bottom-32 z-20 flex flex-col gap-2.5">
-    <!-- Recenter Button -->
+  <!-- RIGHT FLOATING MAP TOOLBAR -->
+  <div class="fixed right-3 bottom-44 sm:bottom-40 z-20 flex flex-col gap-2">
+    <!-- Google Maps Engine & API Key Button -->
+    <button id="openGmapsModalBtn" type="button" title="Google Maps Settings & Deep Link" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-emerald-400 transition">
+      <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/>
+      </svg>
+      <span class="text-[8px] font-extrabold text-slate-300 mt-0.5">GMAPS</span>
+    </button>
+
+    <!-- Google Traffic Layer Toggle (Visible when Google Maps active) -->
+    <button id="toggleTrafficBtn" type="button" title="Toggle Google Live Traffic" class="hidden w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-rose-400 transition">
+      <span class="text-xs font-black leading-none">🚦</span>
+      <span class="text-[8px] font-extrabold text-slate-300 mt-1">TRAFFIC</span>
+    </button>
+
+    <!-- Night / Day Map Theme Toggle -->
+    <button id="toggleMapThemeBtn" type="button" title="Switch Night/Day Map" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-amber-300 transition">
+      <span id="mapThemeIcon" class="text-sm leading-none">🌙</span>
+      <span id="mapThemeLabel" class="text-[8px] font-extrabold text-slate-400 mt-1">NIGHT</span>
+    </button>
+
+    <!-- Recenter GPS Button -->
     <button id="recenterBtn" type="button" title="Center on My Location" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex items-center justify-center text-sky-400 transition">
       <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
         <circle cx="12" cy="12" r="3" />
@@ -199,34 +228,27 @@
       </svg>
     </button>
 
-    <!-- Fit 7km Circle Button -->
-    <button id="fitRadiusBtn" type="button" title="Zoom to 7km Ring" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-slate-200 transition">
-      <span class="text-xs font-extrabold text-sky-400 leading-none">7km</span>
-      <span class="text-[9px] font-semibold text-slate-400 mt-0.5">RING</span>
+    <!-- Toggle / Fit 5.0km Ring Button -->
+    <button id="fitRadiusBtn" type="button" title="Fit 5.0km Radius Ring" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-slate-200 transition">
+      <span class="text-xs font-extrabold text-sky-400 leading-none">5km</span>
+      <span class="text-[8px] font-bold text-slate-400 mt-0.5">RING</span>
     </button>
 
-    <!-- Toggle Sector Pins/Zones -->
-    <button id="toggleZonesBtn" type="button" title="Toggle Sector Boundaries" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-amber-400 transition">
+    <!-- Toggle Sector Polygons Button -->
+    <button id="toggleZonesBtn" type="button" title="Toggle 20 JB Sector Polygons" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-amber-400 transition">
       <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-        <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+        <polygon points="12 3 21 8.5 18 19 6 19 3 8.5 12 3" />
       </svg>
-      <span class="text-[9px] font-semibold text-slate-400 mt-0.5">ZONES</span>
-    </button>
-
-    <!-- Toggle Night / Day Map Style -->
-    <button id="toggleMapThemeBtn" type="button" title="Switch Night/Day Map" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-emerald-400 transition">
-      <span id="mapThemeIcon" class="text-sm leading-none">🌙</span>
-      <span id="mapThemeLabel" class="text-[9px] font-semibold text-slate-400 mt-1">NIGHT</span>
+      <span class="text-[8px] font-bold text-slate-400 mt-0.5">AREAS</span>
     </button>
   </div>
 
-  <!-- BOTTOM ACTION BAR -->
+  <!-- BOTTOM COCKPIT CONTROL BAR -->
   <footer class="fixed bottom-0 left-0 right-0 z-20 p-2.5 sm:p-4 pointer-events-none">
     <div class="max-w-xl mx-auto bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-2xl shadow-2xl p-2.5 pointer-events-auto">
       
       <!-- Daily Quick Metrics Bar -->
-      <div class="grid grid-cols-3 gap-2 mb-2.5 text-center">
+      <div class="grid grid-cols-3 gap-2 mb-2 text-center">
         <div class="bg-slate-800/80 rounded-xl py-1.5 px-2 border border-slate-700/60">
           <p class="text-[10px] uppercase font-semibold text-slate-400">Driven Today</p>
           <p class="text-sm sm:text-base font-extrabold text-white"><span id="totalDistanceDisplay">0.0</span> km</p>
@@ -241,19 +263,24 @@
         </div>
       </div>
 
-      <!-- Primary Touch Action Buttons -->
-      <div class="grid grid-cols-3 gap-2">
-        <button id="manualIdleBtn" type="button" class="py-3 px-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-1.5">
+      <!-- Thumb-Friendly 2x2 Action Grid -->
+      <div class="grid grid-cols-2 gap-2">
+        <button id="manualIdleBtn" type="button" class="py-3 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-1.5">
           <span>⏸</span>
           <span id="manualIdleBtnText">Mark Idle</span>
         </button>
 
-        <button id="openDemoBtn" type="button" class="py-3 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-600 text-slate-100 font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5">
-          <span>🧭</span>
-          <span>Demo / Test</span>
+        <button id="openInGmapsDirectBtn" type="button" class="py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-extrabold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-1.5">
+          <span>🗺️</span>
+          <span>Open Google Maps</span>
         </button>
 
-        <button id="openLogBtn" type="button" class="py-3 px-2 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-1.5">
+        <button id="openDemoBtn" type="button" class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-600 text-slate-100 font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5">
+          <span>🧭</span>
+          <span>Demo / Test Areas</span>
+        </button>
+
+        <button id="openLogBtn" type="button" class="py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-1.5">
           <span>📋</span>
           <span>Log & CSV</span>
         </button>
@@ -261,13 +288,57 @@
     </div>
   </footer>
 
-  <!-- MODAL 1: DEMO & INDOOR TESTING DRAWER -->
+  <!-- MODAL 1: GOOGLE MAPS INTEGRATION & API KEY SETUP -->
+  <div id="gmapsModal" class="hidden fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="text-base font-extrabold text-white">Google Maps Integration</h2>
+          <p class="text-xs text-slate-400">Switch between built-in OSM or live Google Maps API</p>
+        </div>
+        <button id="closeGmapsBtn" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white font-bold">✕</button>
+      </div>
+
+      <!-- Current Map Engine Status -->
+      <div class="bg-slate-800/90 p-3 rounded-xl border border-slate-700 flex items-center justify-between">
+        <div>
+          <p class="text-xs font-bold uppercase text-slate-400">Active Map Engine</p>
+          <p id="gmapsStatusText" class="text-sm font-extrabold text-emerald-400 mt-0.5">Free OpenStreetMap (Zero-Setup)</p>
+        </div>
+        <a id="deepLinkGmapsAnchor" href="https://www.google.com/maps/search/?api=1&query=1.5358,103.7042" target="_blank" rel="noopener noreferrer" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs">
+          Open App ↗
+        </a>
+      </div>
+
+      <!-- Private API Key Input (Saved only in browser localStorage) -->
+      <div>
+        <label for="gmapsApiKeyInput" class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+          Google Maps JavaScript API Key (Optional)
+        </label>
+        <input id="gmapsApiKeyInput" type="password" placeholder="AIzaSy..." class="w-full bg-slate-800 border border-slate-600 rounded-xl px-3 py-3 text-sm font-mono text-white focus:outline-none focus:border-emerald-500" />
+        <p class="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
+          Stored privately on your phone (<code class="text-slate-300">localStorage</code>) and never uploaded to GitHub. Enables Google Maps tiles, dark night styling, and live traffic overlays with all 20 JB polygons & 5 km ring.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button id="saveGmapsKeyBtn" type="button" class="py-3 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm">
+          Save & Load Google Maps
+        </button>
+        <button id="clearGmapsKeyBtn" type="button" class="py-3 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs sm:text-sm">
+          Use Free OSM Map
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: DEMO & INDOOR POLYGON TESTING DRAWER -->
   <div id="demoModal" class="hidden fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
     <div class="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4 space-y-4">
       <div class="flex items-center justify-between border-b border-slate-800 pb-3">
         <div>
-          <h2 class="text-base font-extrabold text-white">Indoor Demo & Sector Simulator</h2>
-          <p class="text-xs text-slate-400">Jump to any JB sector or tap anywhere on the map</p>
+          <h2 class="text-base font-extrabold text-white">Indoor Demo & Sector Area Tester</h2>
+          <p class="text-xs text-slate-400">Jump inside any JB polygon (e.g. Kempas) or tap map</p>
         </div>
         <button id="closeDemoBtn" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white font-bold">✕</button>
       </div>
@@ -276,17 +347,17 @@
       <div class="flex items-center justify-between bg-slate-800/90 p-3 rounded-xl border border-slate-700">
         <div>
           <p class="text-sm font-bold text-white">Simulation Mode</p>
-          <p class="text-xs text-slate-400">Overrides live phone GPS so you can test indoors</p>
+          <p class="text-xs text-slate-400">Overrides live phone GPS for indoor polygon testing</p>
         </div>
         <button id="toggleDemoModeBtn" type="button" class="px-4 py-2 rounded-xl font-extrabold text-xs bg-slate-700 text-slate-200 border border-slate-600 transition">
           OFF (Using Live GPS)
         </button>
       </div>
 
-      <!-- Quick Jump to Any of the 20 Sectors -->
+      <!-- Quick Jump to Any of the 20 Sector Polygons -->
       <div>
         <label for="sectorJumpSelect" class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
-          Jump Vehicle & 7km Ring to Sector:
+          Jump Vehicle & 5.0km Ring Inside Sector Polygon:
         </label>
         <div class="flex gap-2">
           <select id="sectorJumpSelect" class="flex-1 bg-slate-800 border border-slate-600 rounded-xl px-3 py-3 text-sm font-semibold text-white focus:outline-none focus:border-sky-500">
@@ -310,7 +381,7 @@
     </div>
   </div>
 
-  <!-- MODAL 2: IDLE SESSION LOG & CSV EXPORT -->
+  <!-- MODAL 3: IDLE SESSION LOG & CSV EXPORT -->
   <div id="logModal" class="hidden fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
     <div class="w-full max-w-lg max-h-[85vh] flex flex-col bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4">
       <div class="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
@@ -321,12 +392,10 @@
         <button id="closeLogBtn" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white font-bold">✕</button>
       </div>
 
-      <!-- Session Table / Cards -->
       <div id="sessionLogContainer" class="flex-1 overflow-y-auto py-3 space-y-2 min-h-[160px]">
         <!-- Populated via JS -->
       </div>
 
-      <!-- Footer Actions: Export CSV & Reset -->
       <div class="pt-3 border-t border-slate-800 flex items-center gap-2 shrink-0">
         <button id="exportCsvBtn" type="button" class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg transition">
           ⬇ Export CSV Report
@@ -338,76 +407,326 @@
     </div>
   </div>
 
-  <!-- TOAST NOTIFICATION BANNER (Replaces alert/confirm) -->
-  <div id="toastBanner" class="hidden fixed top-44 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-600 text-xs sm:text-sm font-bold text-white shadow-2xl transition-opacity">
+  <!-- TOAST NOTIFICATION BANNER -->
+  <div id="toastBanner" class="hidden fixed top-48 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-600 text-xs sm:text-sm font-bold text-white shadow-2xl transition-opacity">
     Notification
   </div>
 
   <script>
     /**
-     * Johor Bahru 20 Defined Sectors
-     * Each sector has accurate center coordinates and an inner core radius (in meters)
-     * tailored to malls/hubs (1.5km - 2.2km) vs wider districts/towns (3.0km - 8.5km).
+     * All 20 Johor Bahru Sectors defined as Geographical Polygon Boundaries ([[lat, lng], ...])
+     * Reflects real-world area footprints (e.g., full Kempas corridor from Kempas Lama & Setia Tropika
+     * down to Kempas Baru & Tampoi border).
      */
     const JB_SECTORS = [
-      { id: 'mount-austin', name: 'Mount Austin', lat: 1.5639, lng: 103.7768, coreRadius: 2200 },
-      { id: 'johor-jaya', name: 'Johor Jaya', lat: 1.5398, lng: 103.7975, coreRadius: 2200 },
-      { id: 'senai', name: 'Senai', lat: 1.6006, lng: 103.6419, coreRadius: 3500 },
-      { id: 'kempas', name: 'Kempas', lat: 1.5358, lng: 103.7042, coreRadius: 2400 },
-      { id: 'bukit-indah', name: 'Bukit Indah', lat: 1.4811, lng: 103.6561, coreRadius: 2200 },
-      { id: 'paradigm-mall', name: 'Paradigm Mall', lat: 1.5150, lng: 103.6860, coreRadius: 1500 },
-      { id: 'sutera-mall', name: 'Sutera Mall', lat: 1.5162, lng: 103.6669, coreRadius: 1500 },
-      { id: 'jb-sentral', name: 'JB Sentral', lat: 1.4631, lng: 103.7652, coreRadius: 1800 },
-      { id: 'midvalley-southkey', name: 'Mid Valley Southkey', lat: 1.5008, lng: 103.7764, coreRadius: 1600 },
-      { id: 'toppen', name: 'Toppen', lat: 1.5516, lng: 103.7959, coreRadius: 1600 },
-      { id: 'ksl-city-mall', name: 'KSL City Mall', lat: 1.4856, lng: 103.7621, coreRadius: 1500 },
-      { id: 'larkin-sentral', name: 'Larkin Sentral', lat: 1.4956, lng: 103.7433, coreRadius: 1700 },
-      { id: 'danga-bay', name: 'Danga Bay', lat: 1.4735, lng: 103.7244, coreRadius: 2000 },
-      { id: 'medini', name: 'Medini', lat: 1.4258, lng: 103.6352, coreRadius: 2400 },
-      { id: 'silc', name: 'SILC', lat: 1.4485, lng: 103.6062, coreRadius: 2200 },
-      { id: 'gelang-patah', name: 'Gelang Patah', lat: 1.4491, lng: 103.5897, coreRadius: 2800 },
-      { id: 'forest-city-tf-kupang', name: 'Forest City & TF Kupang', lat: 1.3396, lng: 103.5917, coreRadius: 4800 },
-      { id: 'pekan-nenas', name: 'Pekan Nenas', lat: 1.5103, lng: 103.5141, coreRadius: 3500 },
-      { id: 'pontian', name: 'Pontian', lat: 1.4867, lng: 103.3894, coreRadius: 4500 },
-      { id: 'desaru-pengerang', name: 'Desaru & Pengerang', lat: 1.5476, lng: 104.2587, coreRadius: 9500 }
+      {
+        id: 'kempas',
+        name: 'Kempas',
+        coords: [
+          [1.5635, 103.6930], // North-West (Jalan Kempas Lama / Seelong border)
+          [1.5610, 103.7195], // North-East (Setia Tropika / Kempas Indah)
+          [1.5435, 103.7265], // East (Kempas Utama / EDL corridor)
+          [1.5190, 103.7225], // South-East (Kempas Baru / Larkin border)
+          [1.5155, 103.7025], // South (Permatang Kempas / Tampoi border)
+          [1.5295, 103.6880], // South-West (Impian Emas / Skudai corridor)
+          [1.5480, 103.6875]  // West (Starhill / Kempas Lama)
+        ]
+      },
+      {
+        id: 'mount-austin',
+        name: 'Mount Austin',
+        coords: [
+          [1.5840, 103.7630], // Eco Cascadia / North Austin
+          [1.5825, 103.7910], // Austin Heights / Adda Heights border
+          [1.5615, 103.7945], // Austin Perdana / Sultan Ismail Hospital border
+          [1.5495, 103.7820], // South Mount Austin commercial hub
+          [1.5515, 103.7610], // Taman Daya / Setia Indah border
+          [1.5690, 103.7580]  // Seri Austin
+        ]
+      },
+      {
+        id: 'johor-jaya',
+        name: 'Johor Jaya',
+        coords: [
+          [1.5510, 103.7875], // North Johor Jaya (Dedap / Teratai)
+          [1.5505, 103.8165], // East (Bakawali / Molek border)
+          [1.5315, 103.8185], // South-East (Taman Molek / Plentong border)
+          [1.5255, 103.7935], // South (Rosmerah / Pandan corridor)
+          [1.5365, 103.7845]  // West (Tebrau Highway)
+        ]
+      },
+      {
+        id: 'senai',
+        name: 'Senai',
+        coords: [
+          [1.6460, 103.6350], // Senai International Airport North
+          [1.6420, 103.6860], // Senai Airport City / Desaru Hwy junction
+          [1.6020, 103.6840], // Senai Industrial Park
+          [1.5790, 103.6560], // Senai Town / Taman Aman
+          [1.5850, 103.6240], // Saleng / Skudai-Senai corridor
+          [1.6180, 103.6210]  // Airport West Perimeter
+        ]
+      },
+      {
+        id: 'bukit-indah',
+        name: 'Bukit Indah',
+        coords: [
+          [1.4985, 103.6430], // North Bukit Indah (Nusa Bestari border)
+          [1.4970, 103.6710], // East (Taman Perling border)
+          [1.4715, 103.6700], // South-East (Coastal Highway / Iskandar Puteri)
+          [1.4660, 103.6420], // South-West (Horizon Hills border)
+          [1.4820, 103.6350]  // West Bukit Indah 2
+        ]
+      },
+      {
+        id: 'paradigm-mall',
+        name: 'Paradigm Mall',
+        coords: [
+          [1.5245, 103.6785], // Taman Tampoi Indah North
+          [1.5230, 103.6960], // Skudai Highway East
+          [1.5075, 103.6945], // Tampoi / Kipmall border
+          [1.5085, 103.6775]  // Taman Bukit Mewah
+        ]
+      },
+      {
+        id: 'sutera-mall',
+        name: 'Sutera Mall',
+        coords: [
+          [1.5265, 103.6580], // Taman Sutera Utama North
+          [1.5255, 103.6765], // Skudai Highway / Sutera Mall East
+          [1.5070, 103.6760], // Taman Ungku Tun Aminah border
+          [1.5085, 103.6565]  // Sutera Utama West
+        ]
+      },
+      {
+        id: 'jb-sentral',
+        name: 'JB Sentral',
+        coords: [
+          [1.4765, 103.7565], // Bukit Chagar / Wadi Hana
+          [1.4750, 103.7735], // CIQ Sultan Iskandar East
+          [1.4585, 103.7715], // Causeway / Waterfront South
+          [1.4580, 103.7555]  // City Square / Komtar JBCC / Ibrahim Rd
+        ]
+      },
+      {
+        id: 'midvalley-southkey',
+        name: 'Mid Valley Southkey',
+        coords: [
+          [1.5110, 103.7675], // Southkey Mosaic / EDL North
+          [1.5100, 103.7885], // Bakar Batu / Permas Bridge West
+          [1.4915, 103.7865], // Taman Sentosa / Sungai Segget East
+          [1.4925, 103.7665]  // Taman Sri Tebrau border
+        ]
+      },
+      {
+        id: 'toppen',
+        name: 'Toppen',
+        coords: [
+          [1.5605, 103.7875], // Desa Tebrau North
+          [1.5600, 103.8065], // IKEA Tebrau / Toppen East
+          [1.5445, 103.8055], // AEON Tebrau City South
+          [1.5455, 103.7870]  // Tebrau Highway West
+        ]
+      },
+      {
+        id: 'ksl-city-mall',
+        name: 'KSL City Mall',
+        coords: [
+          [1.4935, 103.7540], // Taman Abad / Holiday Plaza North
+          [1.4925, 103.7705], // Taman Melodies / Taman Century East
+          [1.4775, 103.7695], // Pelangi Plaza border
+          [1.4785, 103.7530]  // Jalan Dato Sulaiman West
+        ]
+      },
+      {
+        id: 'larkin-sentral',
+        name: 'Larkin Sentral',
+        coords: [
+          [1.5065, 103.7345], // Larkin Perdana / Stadium Larkin North
+          [1.5055, 103.7525], // Kebun Teh border
+          [1.4875, 103.7515], // Dataran Larkin / Larkin Jaya South
+          [1.4885, 103.7335]  // Jalan Tun Abdul Razak West
+        ]
+      },
+      {
+        id: 'danga-bay',
+        name: 'Danga Bay',
+        coords: [
+          [1.4865, 103.7135], // Skudai Highway / Tampoi Waterfront
+          [1.4835, 103.7365], // Straits View / Nong Chik border
+          [1.4645, 103.7355], // Country Garden Danga Bay South
+          [1.4665, 103.7125]  // Lido Beach / Straits of Johor
+        ]
+      },
+      {
+        id: 'medini',
+        name: 'Medini',
+        coords: [
+          [1.4415, 103.6215], // Medini North / Afiat Healthpark
+          [1.4405, 103.6525], // Kota Iskandar / Puteri Harbour border
+          [1.4115, 103.6510], // Sunway Iskandar / Big Box border
+          [1.4125, 103.6200]  // Legoland / Gleneagles Medini West
+        ]
+      },
+      {
+        id: 'silc',
+        name: 'SILC',
+        coords: [
+          [1.4635, 103.5955], // SILC Phase 1 & 2 North
+          [1.4625, 103.6215], // Nusajaya Tech Park East
+          [1.4355, 103.6205], // Second Link Expressway South
+          [1.4365, 103.5945]  // Gelang Patah Industrial border
+        ]
+      },
+      {
+        id: 'gelang-patah',
+        name: 'Gelang Patah',
+        coords: [
+          [1.4655, 103.5735], // Taman Nusantara / Lima Kedai border
+          [1.4645, 103.5965], // Nusa Perintis East
+          [1.4335, 103.5955], // Gelang Patah Town South
+          [1.4345, 103.5720]  // Jalan Ulu Choh West
+        ]
+      },
+      {
+        id: 'forest-city-tf-kupang',
+        name: 'Forest City & TF Kupang',
+        coords: [
+          [1.3850, 103.5620], // Tanjung Kupang / Gelang Patah South
+          [1.3820, 103.6150], // PTP / Second Link CIQ Tanjung Kupang
+          [1.3210, 103.6120], // Forest City Island East
+          [1.3220, 103.5720], // Forest City Island West
+          [1.3520, 103.5560]  // Kampung Pok / TF Value-Mart Kupang
+        ]
+      },
+      {
+        id: 'pekan-nenas',
+        name: 'Pekan Nenas',
+        coords: [
+          [1.5320, 103.4950], // Jalan Johor North
+          [1.5310, 103.5350], // Taman Sri Sentosa East
+          [1.4920, 103.5340], // Pekan Nenas Industrial South
+          [1.4930, 103.4940]  // Kampung Sawah West
+        ]
+      },
+      {
+        id: 'pontian',
+        name: 'Pontian',
+        coords: [
+          [1.5150, 103.3720], // Taman Megah / Pontian Besar
+          [1.5140, 103.4120], // Bandar Pontian East
+          [1.4650, 103.4100], // Pontian Kechil South
+          [1.4660, 103.3700]  // Pontian Waterfront Coast
+        ]
+      },
+      {
+        id: 'desaru-pengerang',
+        name: 'Desaru & Pengerang',
+        coords: [
+          [1.6050, 104.2050], // Desaru Coast / Tanjung Balau North
+          [1.5950, 104.2850], // Desaru Beachfront East
+          [1.3450, 104.2850], // Tanjung Pengelih / Sungai Rengit South
+          [1.3450, 104.1250], // Pengerang Integrated Complex (RAPID)
+          [1.4950, 104.1450]  // Bandar Penawar West
+        ]
+      }
     ];
 
-    // Configuration constants
-    const COVERAGE_RADIUS_METERS = 7000; // Live 7km round radius around current position
+    // Precompute centroid [lat, lng] for every polygon
+    JB_SECTORS.forEach((s) => {
+      let sumLat = 0;
+      let sumLng = 0;
+      s.coords.forEach(([lat, lng]) => {
+        sumLat += lat;
+        sumLng += lng;
+      });
+      s.center = [sumLat / s.coords.length, sumLng / s.coords.length];
+    });
+
+    // Core Constants
+    const COVERAGE_RADIUS_METERS = 5000; // Live 5.0 km round radius around vehicle
     const IDLE_SPEED_THRESHOLD_KMH = 4.0;
-    const IDLE_MOVE_THRESHOLD_METERS = 35;
     const IDLE_TRIGGER_SECONDS = 45;
-    const STORAGE_KEY = 'jb_driver_tracker_v1';
+    const STORAGE_KEY = 'jb_driver_tracker_poly_v2';
+    const GMAPS_KEY_STORAGE = 'jb_gmaps_api_key';
+
+    // Dark Google Maps Style for Night Driving
+    const GMAPS_DARK_STYLE = [
+      { elementType: 'geometry', stylers: [{ color: '#131c2e' }] },
+      { elementType: 'labels.text.stroke', stylers: [{ color: '#131c2e' }] },
+      { elementType: 'labels.text.fill', stylers: [{ color: '#8ea3c2' }] },
+      { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#cbd5e1' }] },
+      { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#64748b' }] },
+      { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#0f232c' }] },
+      { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#24324d' }] },
+      { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#182236' }] },
+      { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#33486e' }] },
+      { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#1d2b45' }] },
+      { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#09111e' }] },
+      { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#475569' }] }
+    ];
 
     // Application State
     let state = {
-      currentPos: null,        // { lat, lng, speedKmh, accuracy, timestamp }
-      routePoints: [],         // Array of [lat, lng]
+      currentPos: null,
+      routePoints: [],
       totalDistanceKm: 0,
       isIdle: false,
-      idleStartTime: null,     // timestamp in ms
-      idleAnchorPos: null,     // { lat, lng } where vehicle stopped
-      lowSpeedSince: null,     // timestamp when speed first dropped low
-      activeSectorName: 'Outside Defined Core',
-      sessions: [],            // Completed idle wait sessions
+      idleStartTime: null,
+      idleAnchorPos: null,
+      lowSpeedSince: null,
+      activeSectorName: 'Outside Defined Polygons',
+      sessions: [],
       demoMode: false,
       showZones: true,
+      showRing5km: true,
       nightMap: true,
+      showTraffic: true,
       autoFollow: true,
       wakeLock: null,
-      confirmResetPending: false
+      confirmResetPending: false,
+      mapEngine: 'osm' // 'osm' or 'google'
     };
 
-    // Map & Layer References
-    let map;
-    let driverMarker;
-    let radiusCircle7km;
-    let routePolyline;
-    let sectorLayers = [];
+    // Leaflet References
+    let lMap;
+    let lDriverMarker;
+    let lRadiusCircle5km;
+    let lRoutePolyline;
+    let lSectorLayers = [];
+
+    // Google Maps References
+    let gMap = null;
+    let gDriverMarker = null;
+    let gRadiusCircle5km = null;
+    let gRoutePolyline = null;
+    let gTrafficLayer = null;
+    let gSectorLayers = [];
+
     let watchId = null;
 
     /**
-     * Haversine formula to compute straight-line distance in meters between two lat/lng pairs
+     * Ray-Casting Point-in-Polygon Algorithm
+     * Checks if [lat, lng] lies inside polygon [[lat, lng], ...]
+     */
+    function isPointInPolygon(lat, lng, polygonCoords) {
+      let inside = false;
+      for (let i = 0, j = polygonCoords.length - 1; i < polygonCoords.length; j = i++) {
+        const xi = polygonCoords[i][0];
+        const yi = polygonCoords[i][1];
+        const xj = polygonCoords[j][0];
+        const yj = polygonCoords[j][1];
+
+        const intersect =
+          yi > lng !== yj > lng &&
+          lat < ((xj - xi) * (lng - yi)) / (yj - yi + 1e-12) + xi;
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    /**
+     * Haversine straight-line distance in meters between two coordinates
      */
     function getDistanceMeters(lat1, lng1, lat2, lng2) {
       const R = 6371000;
@@ -423,7 +742,50 @@
     }
 
     /**
-     * Format seconds into MM:SS or HH:MM:SS
+     * Shortest distance in meters from driver's [lat, lng] to a sector polygon
+     * (0 if inside polygon; otherwise minimum distance to any vertex or polygon edge)
+     */
+    function getMinDistanceToPolygonMeters(lat, lng, sector) {
+      if (isPointInPolygon(lat, lng, sector.coords)) {
+        return 0;
+      }
+      let minDist = getDistanceMeters(lat, lng, sector.center[0], sector.center[1]);
+      const pts = sector.coords;
+
+      for (let i = 0; i < pts.length; i++) {
+        const [latA, lngA] = pts[i];
+        const [latB, lngB] = pts[(i + 1) % pts.length];
+
+        // Distance to vertex A
+        const dVert = getDistanceMeters(lat, lng, latA, lngA);
+        if (dVert < minDist) minDist = dVert;
+
+        // Project onto segment AB in local equirectangular approximation
+        const cosLat = Math.cos((lat * Math.PI) / 180);
+        const ax = lngA * cosLat;
+        const ay = latA;
+        const bx = lngB * cosLat;
+        const by = latB;
+        const px = lng * cosLat;
+        const py = lat;
+
+        const abx = bx - ax;
+        const aby = by - ay;
+        const abLenSq = abx * abx + aby * aby;
+        if (abLenSq > 0) {
+          let t = ((px - ax) * abx + (py - ay) * aby) / abLenSq;
+          t = Math.max(0, Math.min(1, t));
+          const projLat = ay + t * aby;
+          const projLng = (ax + t * abx) / cosLat;
+          const dEdge = getDistanceMeters(lat, lng, projLat, projLng);
+          if (dEdge < minDist) minDist = dEdge;
+        }
+      }
+      return minDist;
+    }
+
+    /**
+     * Format seconds as MM:SS or HH:MM:SS
      */
     function formatDuration(totalSeconds) {
       const hrs = Math.floor(totalSeconds / 3600);
@@ -434,7 +796,7 @@
     }
 
     /**
-     * Show non-blocking toast message
+     * Non-blocking Toast Message
      */
     let toastTimeout;
     function showToast(msg) {
@@ -448,7 +810,7 @@
     }
 
     /**
-     * Load saved daily stats & sessions from localStorage
+     * Load saved daily route & idle sessions from localStorage
      */
     function loadSavedData() {
       try {
@@ -462,234 +824,448 @@
           state.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
         }
       } catch (err) {
-        console.error('Error loading saved data:', err);
+        console.error('Failed to load saved data:', err);
       }
     }
 
     /**
-     * Persist daily route and idle sessions to localStorage
+     * Save daily route & idle sessions to localStorage
      */
     function saveData() {
       try {
         const todayStr = new Date().toLocaleDateString('en-CA');
-        const payload = {
-          date: todayStr,
-          routePoints: state.routePoints.slice(-1500), // cap points for storage efficiency
-          totalDistanceKm: state.totalDistanceKm,
-          sessions: state.sessions
-        };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            date: todayStr,
+            routePoints: state.routePoints.slice(-1500),
+            totalDistanceKm: state.totalDistanceKm,
+            sessions: state.sessions
+          })
+        );
       } catch (err) {
-        console.error('Error saving data:', err);
+        console.error('Failed to save data:', err);
       }
     }
 
     /**
-     * Initialize Leaflet Map, Dark Tiles, 7km Circle, and All 20 JB Sectors
+     * Initialize Zero-Setup OpenStreetMap (Leaflet) Engine
      */
-    function initMap() {
-      // Default center: Mid Valley Southkey / Central JB
-      const defaultCenter = [1.5015, 103.7550];
+    function initLeafletMap() {
+      const defaultCenter = [1.5358, 103.7042]; // Kempas center
 
-      map = L.map('map', {
+      lMap = L.map('leafletMap', {
         center: defaultCenter,
         zoom: 12,
         zoomControl: false
       });
 
-      // Enable night filter by default on OpenStreetMap tiles
-      document.getElementById('map').classList.add('night-map-tiles');
-
-      // Standard OpenStreetMap tiles (100% free, zero API keys required)
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19
-      }).addTo(map);
+      }).addTo(lMap);
 
-      // Disable autoFollow when driver manually drags map
-      map.on('dragstart', () => {
+      lMap.on('dragstart', () => {
         state.autoFollow = false;
       });
 
-      // Allow clicking map to move location when in Demo Mode
-      map.on('click', (e) => {
+      lMap.on('click', (e) => {
         if (!state.demoMode) {
-          showToast('Enable "Demo / Test" mode to tap map locations');
+          showToast('Tap "Demo / Test Areas" to simulate locations');
           return;
         }
         handlePositionUpdate(e.latlng.lat, e.latlng.lng, 0, 5);
         showToast('Moved simulated position');
       });
 
-      // Daily driving route breadcrumb polyline
-      routePolyline = L.polyline(state.routePoints, {
+      lRoutePolyline = L.polyline(state.routePoints, {
         color: '#38bdf8',
         weight: 4,
         opacity: 0.85,
         lineJoin: 'round'
-      }).addTo(map);
+      }).addTo(lMap);
 
-      // Live 7 km Radius Circle around current position
-      radiusCircle7km = L.circle(defaultCenter, {
+      lRadiusCircle5km = L.circle(defaultCenter, {
         radius: COVERAGE_RADIUS_METERS,
         color: '#38bdf8',
-        weight: 2,
+        weight: 2.2,
         dashArray: '8, 6',
         fillColor: '#0ea5e9',
         fillOpacity: 0.10,
         interactive: false
-      }).addTo(map);
+      }).addTo(lMap);
 
-      // Current vehicle marker
       const driverIcon = L.divIcon({
         className: '',
         html: '<div id="driverPulseDot" class="driver-pulse"></div>',
         iconSize: [18, 18],
         iconAnchor: [9, 9]
       });
-      driverMarker = L.marker(defaultCenter, { icon: driverIcon, zIndexOffset: 1000 }).addTo(map);
+      lDriverMarker = L.marker(defaultCenter, { icon: driverIcon, zIndexOffset: 1000 }).addTo(lMap);
 
-      // Render all 20 JB Sectors on the map
-      renderSectorOverlays();
+      renderLeafletPolygons();
     }
 
     /**
-     * Plot subtle boundary circles and labels for all 20 JB Sectors
+     * Draw all 20 JB Geographical Polygons on Leaflet
      */
-    function renderSectorOverlays() {
-      sectorLayers.forEach((item) => {
-        map.removeLayer(item.circle);
-        map.removeLayer(item.marker);
+    function renderLeafletPolygons() {
+      lSectorLayers.forEach((item) => {
+        lMap.removeLayer(item.polygon);
+        lMap.removeLayer(item.labelMarker);
       });
-      sectorLayers = [];
+      lSectorLayers = [];
 
       JB_SECTORS.forEach((sector) => {
-        const circle = L.circle([sector.lat, sector.lng], {
-          radius: sector.coreRadius,
+        const polygon = L.polygon(sector.coords, {
           color: '#64748b',
-          weight: 1,
+          weight: 1.5,
           fillColor: '#475569',
-          fillOpacity: 0.08,
+          fillOpacity: 0.12,
           interactive: false
         });
 
         const labelIcon = L.divIcon({
           className: '',
-          html: `<div id="lbl-${sector.id}" class="sector-label">${sector.name}</div>`,
-          iconSize: null,
-          iconAnchor: [40, 10]
+          html: `<div id="l-lbl-${sector.id}" class="sector-poly-label">${sector.name}</div>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0]
         });
 
-        const marker = L.marker([sector.lat, sector.lng], {
+        const labelMarker = L.marker(sector.center, {
           icon: labelIcon,
           interactive: false
         });
 
         if (state.showZones) {
-          circle.addTo(map);
-          marker.addTo(map);
+          polygon.addTo(lMap);
+          labelMarker.addTo(lMap);
         }
 
-        sectorLayers.push({ sector, circle, marker });
+        lSectorLayers.push({ sector, polygon, labelMarker });
       });
     }
 
     /**
-     * Evaluate current sector match & find all sectors inside the 7km radius
+     * Dynamically Load Google Maps JS API if User Saved a Key
      */
-    function analyzeSectors(lat, lng) {
-      let matchedSector = null;
-      let matchedDist = Infinity;
-      let nearestSector = null;
-      let nearestDist = Infinity;
-      const within7km = [];
+    function loadGoogleMapsScript(apiKey) {
+      if (!apiKey) return;
+      if (window.google && window.google.maps) {
+        initGoogleMap();
+        return;
+      }
+      const existing = document.getElementById('gmaps-sdk-script');
+      if (existing) existing.remove();
+
+      window.onGoogleMapsReady = () => {
+        initGoogleMap();
+      };
+
+      const script = document.createElement('script');
+      script.id = 'gmaps-sdk-script';
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&callback=onGoogleMapsReady`;
+      script.async = true;
+      script.defer = true;
+      script.onerror = () => {
+        showToast('Google Maps failed to load — check API key');
+        switchToLeafletEngine();
+      };
+      document.head.appendChild(script);
+    }
+
+    /**
+     * Initialize Official Google Maps Engine with Polygons, 5km Circle & Traffic
+     */
+    function initGoogleMap() {
+      if (!(window.google && window.google.maps)) return;
+
+      const centerObj = state.currentPos
+        ? { lat: state.currentPos.lat, lng: state.currentPos.lng }
+        : { lat: 1.5358, lng: 103.7042 };
+
+      gMap = new google.maps.Map(document.getElementById('googleMap'), {
+        center: centerObj,
+        zoom: 12,
+        disableDefaultUI: true,
+        gestureHandling: 'greedy',
+        styles: state.nightMap ? GMAPS_DARK_STYLE : []
+      });
+
+      gMap.addListener('dragstart', () => {
+        state.autoFollow = false;
+      });
+
+      gMap.addListener('click', (e) => {
+        if (!state.demoMode) {
+          showToast('Tap "Demo / Test Areas" to simulate locations');
+          return;
+        }
+        handlePositionUpdate(e.latLng.lat(), e.latLng.lng(), 0, 5);
+        showToast('Moved simulated position');
+      });
+
+      // Live Traffic Layer
+      gTrafficLayer = new google.maps.TrafficLayer();
+      if (state.showTraffic) {
+        gTrafficLayer.setMap(gMap);
+      }
+
+      // Driven Route Polyline
+      gRoutePolyline = new google.maps.Polyline({
+        path: state.routePoints.map(([lat, lng]) => ({ lat, lng })),
+        geodesic: true,
+        strokeColor: '#38bdf8',
+        strokeOpacity: 0.9,
+        strokeWeight: 4,
+        map: gMap
+      });
+
+      // Live 5.0 km Circle
+      gRadiusCircle5km = new google.maps.Circle({
+        strokeColor: '#38bdf8',
+        strokeOpacity: 0.85,
+        strokeWeight: 2,
+        fillColor: '#0ea5e9',
+        fillOpacity: 0.12,
+        map: state.showRing5km ? gMap : null,
+        center: centerObj,
+        radius: COVERAGE_RADIUS_METERS,
+        clickable: false
+      });
+
+      // Vehicle Marker
+      gDriverMarker = new google.maps.Marker({
+        position: centerObj,
+        map: gMap,
+        title: 'My Vehicle',
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 9,
+          fillColor: state.isIdle ? '#f59e0b' : '#38bdf8',
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 3
+        }
+      });
+
+      // Render All 20 JB Geographical Polygons on Google Maps
+      gSectorLayers.forEach((item) => {
+        item.polygon.setMap(null);
+        item.labelMarker.setMap(null);
+      });
+      gSectorLayers = [];
 
       JB_SECTORS.forEach((sector) => {
-        const distMeters = getDistanceMeters(lat, lng, sector.lat, sector.lng);
-        const distKm = distMeters / 1000;
+        const path = sector.coords.map(([lat, lng]) => ({ lat, lng }));
+        const polygon = new google.maps.Polygon({
+          paths: path,
+          strokeColor: '#64748b',
+          strokeOpacity: 0.8,
+          strokeWeight: 1.5,
+          fillColor: '#475569',
+          fillOpacity: 0.14,
+          clickable: false,
+          map: state.showZones ? gMap : null
+        });
 
-        if (distMeters < nearestDist) {
-          nearestDist = distMeters;
+        const labelMarker = new google.maps.Marker({
+          position: { lat: sector.center[0], lng: sector.center[1] },
+          map: state.showZones ? gMap : null,
+          clickable: false,
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 0
+          },
+          label: {
+            text: sector.name,
+            color: '#e2e8f0',
+            fontSize: '11px',
+            fontWeight: '700',
+            fontFamily: 'Inter, sans-serif'
+          }
+        });
+
+        gSectorLayers.push({ sector, polygon, labelMarker });
+      });
+
+      // Show Google Maps & hide Leaflet
+      state.mapEngine = 'google';
+      document.getElementById('leafletMap').classList.add('hidden');
+      document.getElementById('googleMap').classList.remove('hidden');
+      document.getElementById('toggleTrafficBtn').classList.remove('hidden');
+
+      const engineBadge = document.getElementById('engineBadge');
+      engineBadge.textContent = 'GOOGLE MAPS';
+      engineBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-sky-500/25 text-sky-300 border border-sky-500/40';
+
+      document.getElementById('gmapsStatusText').textContent = 'Official Google Maps API Active';
+
+      if (state.currentPos) {
+        analyzeSectors(state.currentPos.lat, state.currentPos.lng);
+      }
+      showToast('Google Maps loaded with 20 JB polygons');
+    }
+
+    /**
+     * Switch back to Built-in Free OpenStreetMap Engine
+     */
+    function switchToLeafletEngine() {
+      state.mapEngine = 'osm';
+      document.getElementById('googleMap').classList.add('hidden');
+      document.getElementById('leafletMap').classList.remove('hidden');
+      document.getElementById('toggleTrafficBtn').classList.add('hidden');
+
+      const engineBadge = document.getElementById('engineBadge');
+      engineBadge.textContent = 'OSM MAP';
+      engineBadge.className = 'px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+
+      document.getElementById('gmapsStatusText').textContent = 'Free OpenStreetMap (Zero-Setup)';
+      lMap.invalidateSize();
+      if (state.currentPos) {
+        lMap.setView([state.currentPos.lat, state.currentPos.lng], lMap.getZoom());
+      }
+    }
+
+    /**
+     * Point-in-Polygon Detection & 5.0 km Radius Reach Analysis across all 20 JB Polygons
+     */
+    function analyzeSectors(lat, lng) {
+      let insideSector = null;
+      let nearestSector = null;
+      let nearestDistMeters = Infinity;
+      const within5km = [];
+
+      JB_SECTORS.forEach((sector) => {
+        const distToPolyMeters = getMinDistanceToPolygonMeters(lat, lng, sector);
+
+        if (distToPolyMeters === 0 && !insideSector) {
+          insideSector = sector;
+        }
+
+        if (distToPolyMeters < nearestDistMeters) {
+          nearestDistMeters = distToPolyMeters;
           nearestSector = sector;
         }
 
-        // Check if inside the sector's core boundary (pick closest center if overlapping)
-        if (distMeters <= sector.coreRadius && distMeters < matchedDist) {
-          matchedDist = distMeters;
-          matchedSector = sector;
-        }
-
-        // Check if within the live 7km radius around the driver
-        if (distMeters <= COVERAGE_RADIUS_METERS) {
-          within7km.push({
+        // Check if any part of this sector polygon is inside or within the 5.0 km ring
+        if (distToPolyMeters <= COVERAGE_RADIUS_METERS) {
+          within5km.push({
             ...sector,
-            distKm
+            distKm: distToPolyMeters / 1000,
+            isInside: distToPolyMeters === 0
           });
         }
       });
 
-      within7km.sort((a, b) => a.distKm - b.distKm);
+      within5km.sort((a, b) => a.distKm - b.distKm);
 
-      // Update Top HUD Sector Title & Subtitle
+      // Update Top HUD Readout
+      const labelEl = document.getElementById('sectorStatusLabel');
       const titleEl = document.getElementById('currentSectorTitle');
       const subEl = document.getElementById('currentSectorSub');
 
-      if (matchedSector) {
-        state.activeSectorName = matchedSector.name;
-        titleEl.textContent = matchedSector.name.toUpperCase();
-        subEl.textContent = `Inside ${matchedSector.name} zone (${(matchedDist / 1000).toFixed(1)} km from hub)`;
+      if (insideSector) {
+        state.activeSectorName = insideSector.name;
+        labelEl.textContent = 'INSIDE JB SECTOR BOUNDARY';
+        labelEl.className = 'text-[11px] uppercase tracking-wider font-extrabold text-amber-400';
+        titleEl.textContent = insideSector.name.toUpperCase();
+        subEl.textContent = `Inside ${insideSector.name} area polygon`;
       } else if (nearestSector) {
         state.activeSectorName = `Near ${nearestSector.name}`;
+        labelEl.textContent = 'OUTSIDE DEFINED POLYGONS';
+        labelEl.className = 'text-[11px] uppercase tracking-wider font-bold text-slate-400';
         titleEl.textContent = `Nearest: ${nearestSector.name}`;
-        subEl.textContent = `${(nearestDist / 1000).toFixed(1)} km away • Outside core sector ring`;
+        subEl.textContent = `${(nearestDistMeters / 1000).toFixed(2)} km from ${nearestSector.name} boundary`;
       }
 
-      // Update 7km Radius Pill Strip
-      const countEl = document.getElementById('inRadiusCount');
+      // Update 5.0 km Radius Pill Strip
+      document.getElementById('inRadiusCount').textContent = within5km.length;
       const listEl = document.getElementById('nearbySectorsList');
-      countEl.textContent = within7km.length;
 
-      if (within7km.length === 0) {
-        listEl.innerHTML = `<span class="text-xs text-slate-400">No defined JB sectors within 7.0 km</span>`;
+      if (within5km.length === 0) {
+        listEl.innerHTML = `<span class="text-xs text-slate-400">No defined JB sector areas within 5.0 km</span>`;
       } else {
-        listEl.innerHTML = within7km
+        listEl.innerHTML = within5km
           .map((item) => {
-            const isCurrent = matchedSector && matchedSector.id === item.id;
-            const pillClass = isCurrent
+            const pillClass = item.isInside
               ? 'bg-amber-500/25 border-amber-400 text-amber-200'
               : 'bg-sky-500/15 border-sky-500/40 text-sky-200';
-            return `<span class="shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-bold ${pillClass}">
-              ${item.name} <span class="opacity-75 font-medium">${item.distKm.toFixed(1)}km</span>
-            </span>`;
+            const badgeText = item.isInside ? 'INSIDE' : `${item.distKm.toFixed(1)}km`;
+            return `<button type="button" data-sector-id="${item.id}" class="sector-pill-btn shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-bold active:scale-95 transition ${pillClass}">
+              ${item.name} <span class="opacity-80 font-medium">${badgeText}</span>
+            </button>`;
           })
           .join('');
+
+        // Allow tapping any pill to pan to that sector area
+        listEl.querySelectorAll('.sector-pill-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const target = JB_SECTORS.find((s) => s.id === btn.dataset.sectorId);
+            if (!target) return;
+            state.autoFollow = false;
+            if (state.mapEngine === 'google' && gMap) {
+              gMap.panTo({ lat: target.center[0], lng: target.center[1] });
+              gMap.setZoom(13);
+            } else {
+              lMap.setView(target.center, 13, { animate: true });
+            }
+            showToast(`Viewing ${target.name} boundary`);
+          });
+        });
       }
 
-      // Highlight map labels for active sector & sectors inside 7km
-      const in7kmIds = new Set(within7km.map((s) => s.id));
-      sectorLayers.forEach(({ sector, circle }) => {
-        const lbl = document.getElementById(`lbl-${sector.id}`);
+      // Highlight Polygon Fills & Borders on Both Map Engines
+      const within5kmIds = new Set(within5km.map((s) => s.id));
+
+      lSectorLayers.forEach(({ sector, polygon }) => {
+        const isCurrent = insideSector && insideSector.id === sector.id;
+        const isNear = within5kmIds.has(sector.id);
+        const lbl = document.getElementById(`l-lbl-${sector.id}`);
+
         if (lbl) {
-          lbl.classList.remove('sector-label-active', 'sector-label-in7km');
-          if (matchedSector && matchedSector.id === sector.id) {
-            lbl.classList.add('sector-label-active');
-          } else if (in7kmIds.has(sector.id)) {
-            lbl.classList.add('sector-label-in7km');
-          }
+          lbl.classList.remove('is-inside', 'is-within5km');
+          if (isCurrent) lbl.classList.add('is-inside');
+          else if (isNear) lbl.classList.add('is-within5km');
         }
-        if (circle) {
-          const isCurrent = matchedSector && matchedSector.id === sector.id;
-          circle.setStyle({
-            color: isCurrent ? '#f59e0b' : in7kmIds.has(sector.id) ? '#38bdf8' : '#64748b',
-            fillColor: isCurrent ? '#f59e0b' : in7kmIds.has(sector.id) ? '#0ea5e9' : '#475569',
-            fillOpacity: isCurrent ? 0.18 : 0.08
-          });
-        }
+
+        polygon.setStyle({
+          color: isCurrent ? '#f59e0b' : isNear ? '#38bdf8' : '#64748b',
+          weight: isCurrent ? 2.5 : isNear ? 2 : 1.3,
+          fillColor: isCurrent ? '#f59e0b' : isNear ? '#0ea5e9' : '#475569',
+          fillOpacity: isCurrent ? 0.28 : isNear ? 0.14 : 0.08
+        });
       });
+
+      gSectorLayers.forEach(({ sector, polygon, labelMarker }) => {
+        const isCurrent = insideSector && insideSector.id === sector.id;
+        const isNear = within5kmIds.has(sector.id);
+
+        polygon.setOptions({
+          strokeColor: isCurrent ? '#f59e0b' : isNear ? '#38bdf8' : '#64748b',
+          strokeWeight: isCurrent ? 2.5 : isNear ? 2 : 1.3,
+          fillColor: isCurrent ? '#f59e0b' : isNear ? '#0ea5e9' : '#475569',
+          fillOpacity: isCurrent ? 0.28 : isNear ? 0.15 : 0.09
+        });
+
+        labelMarker.setLabel({
+          text: sector.name,
+          color: isCurrent ? '#fbbf24' : isNear ? '#7dd3fc' : '#cbd5e1',
+          fontSize: isCurrent ? '12px' : '11px',
+          fontWeight: isCurrent ? '900' : '700',
+          fontFamily: 'Inter, sans-serif'
+        });
+      });
+
+      // Keep Google Maps Deep Link updated to current coordinates
+      const deepAnchor = document.getElementById('deepLinkGmapsAnchor');
+      if (deepAnchor) {
+        deepAnchor.href = `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`;
+      }
     }
 
     /**
-     * Transition into IDLE state and begin wait timer
+     * Begin Idle Wait Session
      */
     function startIdleSession() {
       if (state.isIdle || !state.currentPos) return;
@@ -697,11 +1273,11 @@
       state.idleStartTime = Date.now();
       state.idleAnchorPos = { lat: state.currentPos.lat, lng: state.currentPos.lng };
       updateIdleUI();
-      showToast(`Idle detected in ${state.activeSectorName}`);
+      showToast(`Idle wait started in ${state.activeSectorName}`);
     }
 
     /**
-     * End active IDLE session and record it in the daily log
+     * Complete Idle Wait Session & Save to Log
      */
     function endIdleSession() {
       if (!state.isIdle) return;
@@ -710,7 +1286,6 @@
       const startObj = new Date(state.idleStartTime);
       const endObj = new Date(now);
 
-      // Log sessions lasting at least 10 seconds (or manual stops)
       if (durationSec >= 10) {
         state.sessions.unshift({
           id: now,
@@ -736,53 +1311,61 @@
     }
 
     /**
-     * Process new GPS or Simulated Coordinates
+     * Handle Live GPS or Simulated Coordinate Update
      */
     function handlePositionUpdate(lat, lng, speedKmh = 0, accuracy = 10) {
       const now = Date.now();
       const prev = state.currentPos;
 
-      // Update distance driven if moved meaningfully (> 8 meters)
       if (prev) {
         const stepMeters = getDistanceMeters(prev.lat, prev.lng, lat, lng);
         if (stepMeters > 8 && stepMeters < 5000) {
           state.totalDistanceKm += stepMeters / 1000;
           state.routePoints.push([lat, lng]);
-          routePolyline.setLatLngs(state.routePoints);
+          lRoutePolyline.setLatLngs(state.routePoints);
+          if (gRoutePolyline) {
+            gRoutePolyline.setPath(state.routePoints.map(([pLat, pLng]) => ({ lat: pLat, lng: pLng })));
+          }
           saveData();
         }
       } else {
         state.routePoints.push([lat, lng]);
-        routePolyline.setLatLngs(state.routePoints);
+        lRoutePolyline.setLatLngs(state.routePoints);
+        if (gRoutePolyline) {
+          gRoutePolyline.setPath(state.routePoints.map(([pLat, pLng]) => ({ lat: pLat, lng: pLng })));
+        }
       }
 
       state.currentPos = { lat, lng, speedKmh, accuracy, timestamp: now };
 
-      // Move vehicle marker & 7km coverage ring
-      driverMarker.setLatLng([lat, lng]);
-      radiusCircle7km.setLatLng([lat, lng]);
+      // Update Leaflet Marker & 5km Ring
+      lDriverMarker.setLatLng([lat, lng]);
+      lRadiusCircle5km.setLatLng([lat, lng]);
 
-      if (state.autoFollow) {
-        map.panTo([lat, lng], { animate: true, duration: 0.5 });
+      // Update Google Maps Marker & 5km Ring
+      if (gDriverMarker && gRadiusCircle5km) {
+        const gPos = { lat, lng };
+        gDriverMarker.setPosition(gPos);
+        gRadiusCircle5km.setCenter(gPos);
       }
 
-      // Update speed & accuracy readouts
+      if (state.autoFollow) {
+        if (state.mapEngine === 'google' && gMap) {
+          gMap.panTo({ lat, lng });
+        } else {
+          lMap.panTo([lat, lng], { animate: true, duration: 0.5 });
+        }
+      }
+
       document.getElementById('speedDisplay').textContent = Math.round(speedKmh);
       document.getElementById('gpsAccuracyText').textContent = `±${Math.round(accuracy)} m`;
 
-      // Check sector match & 7km coverage
       analyzeSectors(lat, lng);
 
-      // Automatic Idle Detection Logic
+      // Automatic Idle Detection
       if (state.isIdle && state.idleAnchorPos) {
-        const driftFromAnchor = getDistanceMeters(
-          state.idleAnchorPos.lat,
-          state.idleAnchorPos.lng,
-          lat,
-          lng
-        );
-        // Vehicle resumed driving if speed > 10 km/h or moved > 80m from idle spot
-        if (speedKmh > 10 || driftFromAnchor > 80) {
+        const drift = getDistanceMeters(state.idleAnchorPos.lat, state.idleAnchorPos.lng, lat, lng);
+        if (speedKmh > 10 || drift > 80) {
           endIdleSession();
         }
       } else {
@@ -802,7 +1385,7 @@
     }
 
     /**
-     * Refresh Top Status Badge, Pulse Dot, and Live Idle Timer
+     * Refresh Top HUD Status & Idle Timer
      */
     function updateIdleUI() {
       const badge = document.getElementById('statusBadge');
@@ -815,52 +1398,70 @@
 
       if (state.isIdle && state.idleStartTime) {
         const elapsedSec = Math.floor((Date.now() - state.idleStartTime) / 1000);
-        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold tracking-wide uppercase bg-amber-500/25 text-amber-300 border border-amber-500/50';
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold tracking-wide uppercase bg-amber-500/25 text-amber-300 border border-amber-500/50';
         dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping';
         text.textContent = 'IDLE WAITING';
 
-        timerBox.className = 'shrink-0 text-right bg-amber-500/20 border border-amber-500/50 rounded-xl px-3 py-2 min-w-[96px]';
+        timerBox.className = 'shrink-0 text-right bg-amber-500/20 border border-amber-500/50 rounded-xl px-3 py-2 min-w-[94px]';
         timerDisplay.className = 'text-xl sm:text-2xl font-extrabold font-mono text-amber-300 leading-tight';
         timerDisplay.textContent = formatDuration(elapsedSec);
 
         if (pulseEl) pulseEl.classList.add('is-idle');
+        if (gDriverMarker) {
+          gDriverMarker.setIcon({
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 9,
+            fillColor: '#f59e0b',
+            fillOpacity: 1,
+            strokeColor: '#ffffff',
+            strokeWeight: 3
+          });
+        }
         manualBtnText.textContent = 'Resume Drive';
       } else {
-        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold tracking-wide uppercase bg-sky-500/20 text-sky-300 border border-sky-500/40';
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-extrabold tracking-wide uppercase bg-sky-500/20 text-sky-300 border border-sky-500/40';
         dot.className = 'w-2 h-2 rounded-full bg-sky-400 animate-pulse';
-        text.textContent = state.currentPos ? 'ACTIVE / DRIVING' : 'SEARCHING GPS';
+        text.textContent = state.currentPos ? 'DRIVING' : 'SEARCHING GPS';
 
-        timerBox.className = 'shrink-0 text-right bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 min-w-[96px]';
+        timerBox.className = 'shrink-0 text-right bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 min-w-[94px]';
         timerDisplay.className = 'text-xl sm:text-2xl font-extrabold font-mono text-slate-400 leading-tight';
         timerDisplay.textContent = '00:00';
 
         if (pulseEl) pulseEl.classList.remove('is-idle');
+        if (gDriverMarker) {
+          gDriverMarker.setIcon({
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 9,
+            fillColor: '#38bdf8',
+            fillOpacity: 1,
+            strokeColor: '#ffffff',
+            strokeWeight: 3
+          });
+        }
         manualBtnText.textContent = 'Mark Idle';
       }
     }
 
     /**
-     * Update Bottom Summary Metrics (Distance, Total Idle Mins, Stops)
+     * Update Bottom Summary Bar
      */
     function updateSummaryBar() {
       document.getElementById('totalDistanceDisplay').textContent = state.totalDistanceKm.toFixed(1);
-
       const completedMins = state.sessions.reduce((acc, s) => acc + (s.durationMins || 0), 0);
       const currentIdleMins = state.isIdle && state.idleStartTime
         ? Math.floor((Date.now() - state.idleStartTime) / 60000)
         : 0;
-
       document.getElementById('totalIdleMinsDisplay').textContent = completedMins + currentIdleMins;
       document.getElementById('idleStopsCountDisplay').textContent =
         state.sessions.length + (state.isIdle ? 1 : 0);
     }
 
     /**
-     * Start Real Browser Geolocation Watcher
+     * Start Live Browser GPS Tracking
      */
     function startLiveGPS() {
       if (!('geolocation' in navigator)) {
-        showToast('Geolocation not supported; switching to Demo Mode');
+        showToast('Geolocation unavailable; enabling Demo Mode');
         enableDemoMode(true);
         return;
       }
@@ -876,10 +1477,9 @@
           const speedKmh = speed !== null && !Number.isNaN(speed) ? speed * 3.6 : 0;
           handlePositionUpdate(latitude, longitude, speedKmh, accuracy || 15);
         },
-        (err) => {
-          console.warn('GPS Error:', err.message);
+        () => {
           if (!state.currentPos && !state.demoMode) {
-            showToast('GPS signal unavailable — tap Demo / Test to try');
+            showToast('Waiting for GPS — tap "Demo / Test Areas" indoors');
           }
         },
         {
@@ -891,7 +1491,7 @@
     }
 
     /**
-     * Enable or Disable Indoor Simulation Mode
+     * Toggle Indoor Demo / Simulation Mode
      */
     function enableDemoMode(enabled) {
       state.demoMode = enabled;
@@ -903,9 +1503,13 @@
         toggleBtn.textContent = 'ON (Simulated)';
         toggleBtn.className = 'px-4 py-2 rounded-xl font-extrabold text-xs bg-purple-600 text-white border border-purple-400 transition';
         if (!state.currentPos) {
-          const startSector = JB_SECTORS[0]; // Mount Austin
-          handlePositionUpdate(startSector.lat, startSector.lng, 0, 5);
-          map.setView([startSector.lat, startSector.lng], 12);
+          const kempas = JB_SECTORS[0]; // Kempas center
+          handlePositionUpdate(kempas.center[0], kempas.center[1], 0, 5);
+          if (state.mapEngine === 'google' && gMap) {
+            gMap.setCenter({ lat: kempas.center[0], lng: kempas.center[1] });
+          } else {
+            lMap.setView(kempas.center, 12);
+          }
         }
       } else {
         modeBadge.classList.add('hidden');
@@ -916,7 +1520,7 @@
     }
 
     /**
-     * Request Screen Wake Lock so Android secondary phone stays awake
+     * Screen Wake Lock for Secondary Android Device
      */
     async function toggleWakeLock() {
       const btn = document.getElementById('wakeLockBtn');
@@ -951,22 +1555,21 @@
     }
 
     /**
-     * Render Idle Session History inside the Log Modal
+     * Render Idle Session History inside Log Modal
      */
     function renderSessionLog() {
       const container = document.getElementById('sessionLogContainer');
       if (state.sessions.length === 0 && !state.isIdle) {
         container.innerHTML = `
           <div class="text-center py-8 text-slate-400">
-            <p class="text-sm font-bold">No idle waiting stops logged yet today.</p>
-            <p class="text-xs mt-1">Stops are recorded automatically when idle or via "Mark Idle".</p>
+            <p class="text-sm font-bold">No idle stops logged yet today.</p>
+            <p class="text-xs mt-1">Recorded automatically when waiting or via "Mark Idle".</p>
           </div>
         `;
         return;
       }
 
       let html = '';
-
       if (state.isIdle && state.idleStartTime) {
         const liveSec = Math.floor((Date.now() - state.idleStartTime) / 1000);
         html += `
@@ -1005,7 +1608,7 @@
     }
 
     /**
-     * Export Logged Idle Sessions & Route Summary to CSV File
+     * Export CSV Report of Idle Sessions & Driven Distance
      */
     function exportSessionsCSV() {
       if (state.sessions.length === 0) {
@@ -1016,7 +1619,7 @@
       const headers = [
         'Date',
         'Day',
-        'Sector',
+        'JB Sector',
         'Start Time',
         'End Time',
         'Idle Duration (Mins)',
@@ -1044,7 +1647,7 @@
       const a = document.createElement('a');
       const dateStamp = new Date().toLocaleDateString('en-CA');
       a.href = url;
-      a.download = `JB_Sector_Idle_Log_${dateStamp}.csv`;
+      a.download = `JB_Sector_Polygon_Log_${dateStamp}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1054,10 +1657,10 @@
     }
 
     /**
-     * Wire up all UI event listeners
+     * Bind All UI Event Listeners
      */
     function bindEvents() {
-      // Populate Demo Sector Dropdown
+      // Populate Demo Sector Polygon Dropdown (Kempas first)
       const select = document.getElementById('sectorJumpSelect');
       JB_SECTORS.forEach((s, idx) => {
         const opt = document.createElement('option');
@@ -1066,60 +1669,123 @@
         select.appendChild(opt);
       });
 
-      // Recenter on Driver
+      // Pre-fill saved Google Maps API key if present
+      const savedKey = localStorage.getItem(GMAPS_KEY_STORAGE) || '';
+      document.getElementById('gmapsApiKeyInput').value = savedKey;
+
+      // Recenter GPS
       document.getElementById('recenterBtn').addEventListener('click', () => {
         state.autoFollow = true;
-        if (state.currentPos) {
-          map.setView([state.currentPos.lat, state.currentPos.lng], 14, { animate: true });
-        } else {
+        if (!state.currentPos) {
           showToast('Waiting for GPS fix...');
+          return;
+        }
+        if (state.mapEngine === 'google' && gMap) {
+          gMap.panTo({ lat: state.currentPos.lat, lng: state.currentPos.lng });
+          gMap.setZoom(14);
+        } else {
+          lMap.setView([state.currentPos.lat, state.currentPos.lng], 14, { animate: true });
         }
       });
 
-      // Fit 7km Radius Ring in View
+      // Fit 5.0km Radius Ring
       document.getElementById('fitRadiusBtn').addEventListener('click', () => {
         state.autoFollow = false;
-        if (radiusCircle7km && state.currentPos) {
-          map.fitBounds(radiusCircle7km.getBounds(), { padding: [36, 36] });
-        } else {
+        if (!state.currentPos) {
           showToast('Waiting for GPS fix...');
+          return;
+        }
+        if (state.mapEngine === 'google' && gMap && gRadiusCircle5km) {
+          gMap.fitBounds(gRadiusCircle5km.getBounds());
+        } else if (lRadiusCircle5km) {
+          lMap.fitBounds(lRadiusCircle5km.getBounds(), { padding: [36, 36] });
         }
       });
 
-      // Toggle Sector Boundaries
+      // Toggle 20 JB Sector Polygons
       document.getElementById('toggleZonesBtn').addEventListener('click', () => {
         state.showZones = !state.showZones;
-        renderSectorOverlays();
+        renderLeafletPolygons();
+        gSectorLayers.forEach(({ polygon, labelMarker }) => {
+          polygon.setMap(state.showZones ? gMap : null);
+          labelMarker.setMap(state.showZones ? gMap : null);
+        });
         if (state.currentPos) {
           analyzeSectors(state.currentPos.lat, state.currentPos.lng);
         }
-        showToast(state.showZones ? 'Sector zones shown' : 'Sector zones hidden');
+        showToast(state.showZones ? '20 JB sector polygons shown' : 'Sector polygons hidden');
       });
 
-      // Toggle Night / Day OpenStreetMap Tile Theme
+      // Toggle Night / Day Map Theme
       document.getElementById('toggleMapThemeBtn').addEventListener('click', () => {
         state.nightMap = !state.nightMap;
-        const mapEl = document.getElementById('map');
+        const lMapEl = document.getElementById('leafletMap');
         const iconEl = document.getElementById('mapThemeIcon');
         const labelEl = document.getElementById('mapThemeLabel');
 
         if (state.nightMap) {
-          mapEl.classList.add('night-map-tiles');
+          lMapEl.classList.add('night-osm-tiles');
+          if (gMap) gMap.setOptions({ styles: GMAPS_DARK_STYLE });
           iconEl.textContent = '🌙';
           labelEl.textContent = 'NIGHT';
-          showToast('Night driving map mode');
+          showToast('Night driving map theme');
         } else {
-          mapEl.classList.remove('night-map-tiles');
+          lMapEl.classList.remove('night-osm-tiles');
+          if (gMap) gMap.setOptions({ styles: [] });
           iconEl.textContent = '☀️';
           labelEl.textContent = 'DAY';
-          showToast('Standard day street map mode');
+          showToast('Daylight street map theme');
         }
       });
 
-      // Wake Lock Toggle
+      // Toggle Google Traffic Layer
+      document.getElementById('toggleTrafficBtn').addEventListener('click', () => {
+        state.showTraffic = !state.showTraffic;
+        if (gTrafficLayer && gMap) {
+          gTrafficLayer.setMap(state.showTraffic ? gMap : null);
+          showToast(state.showTraffic ? 'Live Google Traffic ON' : 'Live Google Traffic OFF');
+        }
+      });
+
+      // Open Native Google Maps App / Tab at Current Coordinates
+      document.getElementById('openInGmapsDirectBtn').addEventListener('click', () => {
+        const lat = state.currentPos ? state.currentPos.lat : 1.5358;
+        const lng = state.currentPos ? state.currentPos.lng : 103.7042;
+        const url = `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(6)},${lng.toFixed(6)}`;
+        window.open(url, '_blank', 'noopener,noreferrer');
+      });
+
+      // Google Maps Settings Modal
+      document.getElementById('openGmapsModalBtn').addEventListener('click', () => {
+        document.getElementById('gmapsModal').classList.remove('hidden');
+      });
+      document.getElementById('closeGmapsBtn').addEventListener('click', () => {
+        document.getElementById('gmapsModal').classList.add('hidden');
+      });
+
+      document.getElementById('saveGmapsKeyBtn').addEventListener('click', () => {
+        const key = document.getElementById('gmapsApiKeyInput').value.trim();
+        if (!key) {
+          showToast('Paste a valid Google Maps API key first');
+          return;
+        }
+        localStorage.setItem(GMAPS_KEY_STORAGE, key);
+        document.getElementById('gmapsModal').classList.add('hidden');
+        loadGoogleMapsScript(key);
+      });
+
+      document.getElementById('clearGmapsKeyBtn').addEventListener('click', () => {
+        localStorage.removeItem(GMAPS_KEY_STORAGE);
+        document.getElementById('gmapsApiKeyInput').value = '';
+        switchToLeafletEngine();
+        document.getElementById('gmapsModal').classList.add('hidden');
+        showToast('Switched to free OpenStreetMap');
+      });
+
+      // Wake Lock
       document.getElementById('wakeLockBtn').addEventListener('click', toggleWakeLock);
 
-      // Manual Mark Idle / Resume Drive Button
+      // Manual Idle / Resume
       document.getElementById('manualIdleBtn').addEventListener('click', () => {
         if (!state.currentPos) {
           enableDemoMode(true);
@@ -1149,30 +1815,33 @@
         const idx = Number(select.value) || 0;
         const target = JB_SECTORS[idx];
         state.autoFollow = true;
-        handlePositionUpdate(target.lat, target.lng, 0, 5);
-        map.fitBounds(radiusCircle7km.getBounds(), { padding: [36, 36] });
+        handlePositionUpdate(target.center[0], target.center[1], 0, 5);
+        if (state.mapEngine === 'google' && gMap && gRadiusCircle5km) {
+          gMap.fitBounds(gRadiusCircle5km.getBounds());
+        } else if (lRadiusCircle5km) {
+          lMap.fitBounds(lRadiusCircle5km.getBounds(), { padding: [36, 36] });
+        }
         document.getElementById('demoModal').classList.add('hidden');
-        showToast(`Simulated location: ${target.name}`);
+        showToast(`Inside ${target.name} polygon`);
       });
 
       document.getElementById('simDriveStepBtn').addEventListener('click', () => {
         enableDemoMode(true);
-        const base = state.currentPos || JB_SECTORS[0];
-        // Move ~1.2km northeast at 48 km/h
+        const base = state.currentPos || { lat: JB_SECTORS[0].center[0], lng: JB_SECTORS[0].center[1] };
         const nextLat = base.lat + 0.008;
         const nextLng = base.lng + 0.008;
         state.autoFollow = true;
-        handlePositionUpdate(nextLat, nextLng, 48, 8);
+        handlePositionUpdate(nextLat, nextLng, 46, 8);
         showToast('Simulated 1.2 km drive segment');
       });
 
       document.getElementById('simTapMapHintBtn').addEventListener('click', () => {
         enableDemoMode(true);
         document.getElementById('demoModal').classList.add('hidden');
-        showToast('Tap anywhere on the map to place your vehicle');
+        showToast('Tap anywhere on the map to place vehicle');
       });
 
-      // Log & CSV Modal Controls
+      // Log & CSV Modal
       document.getElementById('openLogBtn').addEventListener('click', () => {
         renderSessionLog();
         document.getElementById('logModal').classList.remove('hidden');
@@ -1185,7 +1854,6 @@
 
       document.getElementById('exportCsvBtn').addEventListener('click', exportSessionsCSV);
 
-      // Two-tap safe reset without browser confirm()
       document.getElementById('clearDataBtn').addEventListener('click', (e) => {
         if (!state.confirmResetPending) {
           state.confirmResetPending = true;
@@ -1196,13 +1864,15 @@
           }, 3500);
           return;
         }
-
         state.confirmResetPending = false;
         e.target.textContent = 'Reset Day';
         state.routePoints = state.currentPos ? [[state.currentPos.lat, state.currentPos.lng]] : [];
         state.totalDistanceKm = 0;
         state.sessions = [];
-        routePolyline.setLatLngs(state.routePoints);
+        lRoutePolyline.setLatLngs(state.routePoints);
+        if (gRoutePolyline) {
+          gRoutePolyline.setPath(state.routePoints.map(([pLat, pLng]) => ({ lat: pLat, lng: pLng })));
+        }
         saveData();
         updateSummaryBar();
         renderSessionLog();
@@ -1210,15 +1880,21 @@
       });
     }
 
-    // Initialize Application on Window Load
+    // Boot App on Window Load
     window.addEventListener('load', () => {
       loadSavedData();
-      initMap();
+      initLeafletMap();
       bindEvents();
       updateSummaryBar();
       startLiveGPS();
 
-      // 1-second tick to keep live Idle Wait Timer ticking smoothly
+      // Auto-load Google Maps if user previously saved an API key
+      const savedKey = localStorage.getItem(GMAPS_KEY_STORAGE);
+      if (savedKey) {
+        loadGoogleMapsScript(savedKey);
+      }
+
+      // 1-second timer tick for live Idle Wait counter
       setInterval(() => {
         if (state.isIdle) {
           updateIdleUI();
