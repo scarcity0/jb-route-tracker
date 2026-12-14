@@ -1,0 +1,1198 @@
+```html
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JB Sector & 7km Radius Tracker</title>
+
+  <!-- Google Font: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Leaflet CSS & JS CDN -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <style>
+    /* Ensure full-screen layout without unwanted scrolling */
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #090d16;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: #0b1120;
+    }
+
+    /* Custom subtle sector labels on the map */
+    .sector-label {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      color: #e2e8f0;
+      font-family: 'Inter', sans-serif;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 6px;
+      white-space: nowrap;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+    }
+
+    .sector-label-active {
+      background: rgba(245, 158, 11, 0.95);
+      border-color: #fef08a;
+      color: #0f172a;
+      font-weight: 800;
+    }
+
+    .sector-label-in7km {
+      background: rgba(14, 165, 233, 0.9);
+      border-color: #bae6fd;
+      color: #082f49;
+      font-weight: 700;
+    }
+
+    /* Pulsing live GPS vehicle dot */
+    .driver-pulse {
+      width: 18px;
+      height: 18px;
+      background: #38bdf8;
+      border: 3px solid #ffffff;
+      border-radius: 9999px;
+      box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.35), 0 0 16px rgba(14, 165, 233, 0.9);
+      transition: background-color 0.3s ease;
+    }
+
+    .driver-pulse.is-idle {
+      background: #f59e0b;
+      box-shadow: 0 0 0 8px rgba(245, 158, 11, 0.38), 0 0 20px rgba(245, 158, 11, 0.95);
+    }
+
+    /* Custom scrollbar for horizontal pill lists and drawers */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Leaflet dark control tweaks */
+    .leaflet-control-attribution {
+      background: rgba(15, 23, 42, 0.7) !important;
+      color: #64748b !important;
+      font-size: 9px !important;
+    }
+    .leaflet-control-attribution a {
+      color: #94a3b8 !important;
+    }
+  </style>
+</head>
+<body class="text-slate-100 font-sans select-none">
+
+  <!-- Full-Screen Map Container -->
+  <div id="map"></div>
+
+  <!-- TOP HUD: Glanceable Sector & Idle Status Card -->
+  <header class="fixed top-0 left-0 right-0 z-20 p-2.5 sm:p-4 pointer-events-none">
+    <div class="max-w-xl mx-auto bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-2xl shadow-2xl p-3.5 pointer-events-auto">
+      
+      <!-- Top Row: Status Badge + Speed + Wake Lock & GPS Signal -->
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <div class="flex items-center gap-2">
+          <span id="statusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold tracking-wide uppercase bg-sky-500/20 text-sky-300 border border-sky-500/40">
+            <span id="statusDot" class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
+            <span id="statusText">SEARCHING GPS</span>
+          </span>
+          <span id="modeBadge" class="hidden px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-purple-500/25 text-purple-300 border border-purple-500/40">
+            DEMO MODE
+          </span>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <!-- Speed Readout -->
+          <div class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300">
+            <span id="speedDisplay" class="text-white font-bold">0</span> km/h
+          </div>
+          <!-- Wake Lock Toggle -->
+          <button id="wakeLockBtn" type="button" title="Keep Screen Awake" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-700 text-xs font-semibold text-slate-300 transition flex items-center gap-1">
+            <span id="wakeLockIcon">☀️</span>
+            <span class="hidden sm:inline">Screen</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Sector Readout & Live Idle Timer -->
+      <div class="flex items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Current JB Sector</p>
+          <h1 id="currentSectorTitle" class="text-xl sm:text-2xl font-extrabold text-white truncate leading-tight">
+            Locating Position...
+          </h1>
+          <p id="currentSectorSub" class="text-xs text-slate-400 truncate mt-0.5">
+            Enable GPS or tap Demo to test sectors
+          </p>
+        </div>
+
+        <!-- Idle Wait Timer Box -->
+        <div id="idleTimerBox" class="shrink-0 text-right bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 min-w-[96px]">
+          <p class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Idle Wait</p>
+          <p id="idleTimerDisplay" class="text-xl sm:text-2xl font-extrabold font-mono text-slate-300 leading-tight">
+            00:00
+          </p>
+        </div>
+      </div>
+
+      <!-- 7 km Radius Sector Coverage Strip -->
+      <div class="mt-3 pt-2.5 border-t border-slate-800">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+            <span class="inline-block w-2.5 h-2.5 rounded-full border-2 border-sky-400 bg-sky-400/20"></span>
+            Sectors Inside 7.0 km Ring (<span id="inRadiusCount">0</span>)
+          </span>
+          <span id="gpsAccuracyText" class="text-[10px] text-slate-500 font-medium">±-- m</span>
+        </div>
+        <div id="nearbySectorsList" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <span class="text-xs text-slate-500 italic">Waiting for coordinates...</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- RIGHT FLOATING MAP CONTROLS -->
+  <div class="fixed right-3 bottom-36 sm:bottom-32 z-20 flex flex-col gap-2.5">
+    <!-- Recenter Button -->
+    <button id="recenterBtn" type="button" title="Center on My Location" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex items-center justify-center text-sky-400 transition">
+      <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+        <circle cx="12" cy="12" r="3" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+      </svg>
+    </button>
+
+    <!-- Fit 7km Circle Button -->
+    <button id="fitRadiusBtn" type="button" title="Zoom to 7km Ring" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-slate-200 transition">
+      <span class="text-xs font-extrabold text-sky-400 leading-none">7km</span>
+      <span class="text-[9px] font-semibold text-slate-400 mt-0.5">RING</span>
+    </button>
+
+    <!-- Toggle Sector Pins/Zones -->
+    <button id="toggleZonesBtn" type="button" title="Toggle Sector Boundaries" class="w-12 h-12 rounded-2xl bg-slate-900/95 hover:bg-slate-800 active:scale-95 border border-slate-700 shadow-xl flex flex-col items-center justify-center text-amber-400 transition">
+      <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+      </svg>
+      <span class="text-[9px] font-semibold text-slate-400 mt-0.5">ZONES</span>
+    </button>
+  </div>
+
+  <!-- BOTTOM ACTION BAR -->
+  <footer class="fixed bottom-0 left-0 right-0 z-20 p-2.5 sm:p-4 pointer-events-none">
+    <div class="max-w-xl mx-auto bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-2xl shadow-2xl p-2.5 pointer-events-auto">
+      
+      <!-- Daily Quick Metrics Bar -->
+      <div class="grid grid-cols-3 gap-2 mb-2.5 text-center">
+        <div class="bg-slate-800/80 rounded-xl py-1.5 px-2 border border-slate-700/60">
+          <p class="text-[10px] uppercase font-semibold text-slate-400">Driven Today</p>
+          <p class="text-sm sm:text-base font-extrabold text-white"><span id="totalDistanceDisplay">0.0</span> km</p>
+        </div>
+        <div class="bg-slate-800/80 rounded-xl py-1.5 px-2 border border-slate-700/60">
+          <p class="text-[10px] uppercase font-semibold text-slate-400">Total Idle</p>
+          <p class="text-sm sm:text-base font-extrabold text-amber-400"><span id="totalIdleMinsDisplay">0</span> min</p>
+        </div>
+        <div class="bg-slate-800/80 rounded-xl py-1.5 px-2 border border-slate-700/60">
+          <p class="text-[10px] uppercase font-semibold text-slate-400">Idle Stops</p>
+          <p class="text-sm sm:text-base font-extrabold text-emerald-400" id="idleStopsCountDisplay">0</p>
+        </div>
+      </div>
+
+      <!-- Primary Touch Action Buttons -->
+      <div class="grid grid-cols-3 gap-2">
+        <button id="manualIdleBtn" type="button" class="py-3 px-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-1.5">
+          <span>⏸</span>
+          <span id="manualIdleBtnText">Mark Idle</span>
+        </button>
+
+        <button id="openDemoBtn" type="button" class="py-3 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 border border-slate-600 text-slate-100 font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5">
+          <span>🧭</span>
+          <span>Demo / Test</span>
+        </button>
+
+        <button id="openLogBtn" type="button" class="py-3 px-2 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-lg transition flex items-center justify-center gap-1.5">
+          <span>📋</span>
+          <span>Log & CSV</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODAL 1: DEMO & INDOOR TESTING DRAWER -->
+  <div id="demoModal" class="hidden fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="text-base font-extrabold text-white">Indoor Demo & Sector Simulator</h2>
+          <p class="text-xs text-slate-400">Jump to any JB sector or tap anywhere on the map</p>
+        </div>
+        <button id="closeDemoBtn" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white font-bold">✕</button>
+      </div>
+
+      <!-- Toggle Demo Mode -->
+      <div class="flex items-center justify-between bg-slate-800/90 p-3 rounded-xl border border-slate-700">
+        <div>
+          <p class="text-sm font-bold text-white">Simulation Mode</p>
+          <p class="text-xs text-slate-400">Overrides live phone GPS so you can test indoors</p>
+        </div>
+        <button id="toggleDemoModeBtn" type="button" class="px-4 py-2 rounded-xl font-extrabold text-xs bg-slate-700 text-slate-200 border border-slate-600 transition">
+          OFF (Using Live GPS)
+        </button>
+      </div>
+
+      <!-- Quick Jump to Any of the 20 Sectors -->
+      <div>
+        <label for="sectorJumpSelect" class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+          Jump Vehicle & 7km Ring to Sector:
+        </label>
+        <div class="flex gap-2">
+          <select id="sectorJumpSelect" class="flex-1 bg-slate-800 border border-slate-600 rounded-xl px-3 py-3 text-sm font-semibold text-white focus:outline-none focus:border-sky-500">
+            <!-- Populated via JS -->
+          </select>
+          <button id="jumpSectorGoBtn" type="button" class="px-4 py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-sm">
+            Go
+          </button>
+        </div>
+      </div>
+
+      <!-- Simulate Driving Movement -->
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button id="simDriveStepBtn" type="button" class="py-3 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-sky-300">
+          🚗 Simulate 1.2km Drive
+        </button>
+        <button id="simTapMapHintBtn" type="button" class="py-3 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-emerald-300">
+          📍 Tap Map to Move Pin
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: IDLE SESSION LOG & CSV EXPORT -->
+  <div id="logModal" class="hidden fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+    <div class="w-full max-w-lg max-h-[85vh] flex flex-col bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
+        <div>
+          <h2 class="text-base font-extrabold text-white">Daily Route & Idle Sector Log</h2>
+          <p class="text-xs text-slate-400">Saved automatically on your device</p>
+        </div>
+        <button id="closeLogBtn" type="button" class="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white font-bold">✕</button>
+      </div>
+
+      <!-- Session Table / Cards -->
+      <div id="sessionLogContainer" class="flex-1 overflow-y-auto py-3 space-y-2 min-h-[160px]">
+        <!-- Populated via JS -->
+      </div>
+
+      <!-- Footer Actions: Export CSV & Reset -->
+      <div class="pt-3 border-t border-slate-800 flex items-center gap-2 shrink-0">
+        <button id="exportCsvBtn" type="button" class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg transition">
+          ⬇ Export CSV Report
+        </button>
+        <button id="clearDataBtn" type="button" class="py-3 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-bold text-xs transition">
+          Reset Day
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION BANNER (Replaces alert/confirm) -->
+  <div id="toastBanner" class="hidden fixed top-44 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-xl bg-slate-800 border border-slate-600 text-xs sm:text-sm font-bold text-white shadow-2xl transition-opacity">
+    Notification
+  </div>
+
+  <script>
+    /**
+     * Johor Bahru 20 Defined Sectors
+     * Each sector has accurate center coordinates and an inner core radius (in meters)
+     * tailored to malls/hubs (1.5km - 2.2km) vs wider districts/towns (3.0km - 8.5km).
+     */
+    const JB_SECTORS = [
+      { id: 'mount-austin', name: 'Mount Austin', lat: 1.5635, lng: 103.7781, coreRadius: 2200 },
+      { id: 'johor-jaya', name: 'Johor Jaya', lat: 1.5396, lng: 103.7932, coreRadius: 2200 },
+      { id: 'senai', name: 'Senai', lat: 1.6006, lng: 103.6419, coreRadius: 3500 },
+      { id: 'kempas', name: 'Kempas', lat: 1.5312, lng: 103.7115, coreRadius: 2400 },
+      { id: 'bukit-indah', name: 'Bukit Indah', lat: 1.4815, lng: 103.6559, coreRadius: 2200 },
+      { id: 'paradigm-mall', name: 'Paradigm Mall', lat: 1.5150, lng: 103.6860, coreRadius: 1500 },
+      { id: 'sutera-mall', name: 'Sutera Mall', lat: 1.5156, lng: 103.6687, coreRadius: 1500 },
+      { id: 'jb-sentral', name: 'JB Sentral', lat: 1.4631, lng: 103.7634, coreRadius: 1800 },
+      { id: 'midvalley-southkey', name: 'Mid Valley Southkey', lat: 1.5015, lng: 103.7766, coreRadius: 1600 },
+      { id: 'toppen', name: 'Toppen', lat: 1.5492, lng: 103.7966, coreRadius: 1600 },
+      { id: 'ksl-city-mall', name: 'KSL City Mall', lat: 1.4856, lng: 103.7623, coreRadius: 1500 },
+      { id: 'larkin-sentral', name: 'Larkin Sentral', lat: 1.4956, lng: 103.7436, coreRadius: 1700 },
+      { id: 'danga-bay', name: 'Danga Bay', lat: 1.4728, lng: 103.7263, coreRadius: 2000 },
+      { id: 'medini', name: 'Medini', lat: 1.4256, lng: 103.6358, coreRadius: 2400 },
+      { id: 'silc', name: 'SILC', lat: 1.4485, lng: 103.5975, coreRadius: 2200 },
+      { id: 'gelang-patah', name: 'Gelang Patah', lat: 1.4494, lng: 103.5882, coreRadius: 2800 },
+      { id: 'forest-city-tf-kupang', name: 'Forest City & TF Kupang', lat: 1.3780, lng: 103.5930, coreRadius: 4800 },
+      { id: 'pekan-nenas', name: 'Pekan Nenas', lat: 1.5101, lng: 103.5141, coreRadius: 3500 },
+      { id: 'pontian', name: 'Pontian', lat: 1.4867, lng: 103.3890, coreRadius: 4500 },
+      { id: 'desaru-pengerang', name: 'Desaru & Pengerang', lat: 1.4500, lng: 104.2200, coreRadius: 9500 }
+    ];
+
+    // Configuration constants
+    const COVERAGE_RADIUS_METERS = 7000; // Live 7km round radius around current position
+    const IDLE_SPEED_THRESHOLD_KMH = 4.0;
+    const IDLE_MOVE_THRESHOLD_METERS = 35;
+    const IDLE_TRIGGER_SECONDS = 45;
+    const STORAGE_KEY = 'jb_driver_tracker_v1';
+
+    // Application State
+    let state = {
+      currentPos: null,        // { lat, lng, speedKmh, accuracy, timestamp }
+      routePoints: [],         // Array of [lat, lng]
+      totalDistanceKm: 0,
+      isIdle: false,
+      idleStartTime: null,     // timestamp in ms
+      idleAnchorPos: null,     // { lat, lng } where vehicle stopped
+      lowSpeedSince: null,     // timestamp when speed first dropped low
+      activeSectorName: 'Outside Defined Core',
+      sessions: [],            // Completed idle wait sessions
+      demoMode: false,
+      showZones: true,
+      autoFollow: true,
+      wakeLock: null,
+      confirmResetPending: false
+    };
+
+    // Map & Layer References
+    let map;
+    let driverMarker;
+    let radiusCircle7km;
+    let routePolyline;
+    let sectorLayers = [];
+    let watchId = null;
+
+    /**
+     * Haversine formula to compute straight-line distance in meters between two lat/lng pairs
+     */
+    function getDistanceMeters(lat1, lng1, lat2, lng2) {
+      const R = 6371000;
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLng / 2) * Math.sin(dLng / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    /**
+     * Format seconds into MM:SS or HH:MM:SS
+     */
+    function formatDuration(totalSeconds) {
+      const hrs = Math.floor(totalSeconds / 3600);
+      const mins = Math.floor((totalSeconds % 3600) / 60);
+      const secs = Math.floor(totalSeconds % 60);
+      const pad = (n) => String(n).padStart(2, '0');
+      return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+    }
+
+    /**
+     * Show non-blocking toast message
+     */
+    let toastTimeout;
+    function showToast(msg) {
+      const el = document.getElementById('toastBanner');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        el.classList.add('hidden');
+      }, 2800);
+    }
+
+    /**
+     * Load saved daily stats & sessions from localStorage
+     */
+    function loadSavedData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        const todayStr = new Date().toLocaleDateString('en-CA');
+        if (parsed.date === todayStr) {
+          state.routePoints = Array.isArray(parsed.routePoints) ? parsed.routePoints : [];
+          state.totalDistanceKm = Number(parsed.totalDistanceKm) || 0;
+          state.sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+        }
+      } catch (err) {
+        console.error('Error loading saved data:', err);
+      }
+    }
+
+    /**
+     * Persist daily route and idle sessions to localStorage
+     */
+    function saveData() {
+      try {
+        const todayStr = new Date().toLocaleDateString('en-CA');
+        const payload = {
+          date: todayStr,
+          routePoints: state.routePoints.slice(-1500), // cap points for storage efficiency
+          totalDistanceKm: state.totalDistanceKm,
+          sessions: state.sessions
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } catch (err) {
+        console.error('Error saving data:', err);
+      }
+    }
+
+    /**
+     * Initialize Leaflet Map, Dark Tiles, 7km Circle, and All 20 JB Sectors
+     */
+    function initMap() {
+      // Default center: Mid Valley Southkey / Central JB
+      const defaultCenter = [1.5015, 103.7550];
+
+      map = L.map('map', {
+        center: defaultCenter,
+        zoom: 12,
+        zoomControl: false
+      });
+
+      // High-contrast dark basemap suitable for day/night driving
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 19
+      }).addTo(map);
+
+      // Disable autoFollow when driver manually drags map
+      map.on('dragstart', () => {
+        state.autoFollow = false;
+      });
+
+      // Allow clicking map to move location when in Demo Mode
+      map.on('click', (e) => {
+        if (!state.demoMode) {
+          showToast('Enable "Demo / Test" mode to tap map locations');
+          return;
+        }
+        handlePositionUpdate(e.latlng.lat, e.latlng.lng, 0, 5);
+        showToast('Moved simulated position');
+      });
+
+      // Daily driving route breadcrumb polyline
+      routePolyline = L.polyline(state.routePoints, {
+        color: '#38bdf8',
+        weight: 4,
+        opacity: 0.85,
+        lineJoin: 'round'
+      }).addTo(map);
+
+      // Live 7 km Radius Circle around current position
+      radiusCircle7km = L.circle(defaultCenter, {
+        radius: COVERAGE_RADIUS_METERS,
+        color: '#38bdf8',
+        weight: 2,
+        dashArray: '8, 6',
+        fillColor: '#0ea5e9',
+        fillOpacity: 0.10,
+        interactive: false
+      }).addTo(map);
+
+      // Current vehicle marker
+      const driverIcon = L.divIcon({
+        className: '',
+        html: '<div id="driverPulseDot" class="driver-pulse"></div>',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+      });
+      driverMarker = L.marker(defaultCenter, { icon: driverIcon, zIndexOffset: 1000 }).addTo(map);
+
+      // Render all 20 JB Sectors on the map
+      renderSectorOverlays();
+    }
+
+    /**
+     * Plot subtle boundary circles and labels for all 20 JB Sectors
+     */
+    function renderSectorOverlays() {
+      sectorLayers.forEach((item) => {
+        map.removeLayer(item.circle);
+        map.removeLayer(item.marker);
+      });
+      sectorLayers = [];
+
+      JB_SECTORS.forEach((sector) => {
+        const circle = L.circle([sector.lat, sector.lng], {
+          radius: sector.coreRadius,
+          color: '#64748b',
+          weight: 1,
+          fillColor: '#475569',
+          fillOpacity: 0.08,
+          interactive: false
+        });
+
+        const labelIcon = L.divIcon({
+          className: '',
+          html: `<div id="lbl-${sector.id}" class="sector-label">${sector.name}</div>`,
+          iconSize: null,
+          iconAnchor: [40, 10]
+        });
+
+        const marker = L.marker([sector.lat, sector.lng], {
+          icon: labelIcon,
+          interactive: false
+        });
+
+        if (state.showZones) {
+          circle.addTo(map);
+          marker.addTo(map);
+        }
+
+        sectorLayers.push({ sector, circle, marker });
+      });
+    }
+
+    /**
+     * Evaluate current sector match & find all sectors inside the 7km radius
+     */
+    function analyzeSectors(lat, lng) {
+      let matchedSector = null;
+      let matchedDist = Infinity;
+      let nearestSector = null;
+      let nearestDist = Infinity;
+      const within7km = [];
+
+      JB_SECTORS.forEach((sector) => {
+        const distMeters = getDistanceMeters(lat, lng, sector.lat, sector.lng);
+        const distKm = distMeters / 1000;
+
+        if (distMeters < nearestDist) {
+          nearestDist = distMeters;
+          nearestSector = sector;
+        }
+
+        // Check if inside the sector's core boundary (pick closest center if overlapping)
+        if (distMeters <= sector.coreRadius && distMeters < matchedDist) {
+          matchedDist = distMeters;
+          matchedSector = sector;
+        }
+
+        // Check if within the live 7km radius around the driver
+        if (distMeters <= COVERAGE_RADIUS_METERS) {
+          within7km.push({
+            ...sector,
+            distKm
+          });
+        }
+      });
+
+      within7km.sort((a, b) => a.distKm - b.distKm);
+
+      // Update Top HUD Sector Title & Subtitle
+      const titleEl = document.getElementById('currentSectorTitle');
+      const subEl = document.getElementById('currentSectorSub');
+
+      if (matchedSector) {
+        state.activeSectorName = matchedSector.name;
+        titleEl.textContent = matchedSector.name.toUpperCase();
+        subEl.textContent = `Inside ${matchedSector.name} zone (${(matchedDist / 1000).toFixed(1)} km from hub)`;
+      } else if (nearestSector) {
+        state.activeSectorName = `Near ${nearestSector.name}`;
+        titleEl.textContent = `Nearest: ${nearestSector.name}`;
+        subEl.textContent = `${(nearestDist / 1000).toFixed(1)} km away • Outside core sector ring`;
+      }
+
+      // Update 7km Radius Pill Strip
+      const countEl = document.getElementById('inRadiusCount');
+      const listEl = document.getElementById('nearbySectorsList');
+      countEl.textContent = within7km.length;
+
+      if (within7km.length === 0) {
+        listEl.innerHTML = `<span class="text-xs text-slate-400">No defined JB sectors within 7.0 km</span>`;
+      } else {
+        listEl.innerHTML = within7km
+          .map((item) => {
+            const isCurrent = matchedSector && matchedSector.id === item.id;
+            const pillClass = isCurrent
+              ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+              : 'bg-sky-500/15 border-sky-500/40 text-sky-200';
+            return `<span class="shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-bold ${pillClass}">
+              ${item.name} <span class="opacity-75 font-medium">${item.distKm.toFixed(1)}km</span>
+            </span>`;
+          })
+          .join('');
+      }
+
+      // Highlight map labels for active sector & sectors inside 7km
+      const in7kmIds = new Set(within7km.map((s) => s.id));
+      sectorLayers.forEach(({ sector, circle }) => {
+        const lbl = document.getElementById(`lbl-${sector.id}`);
+        if (lbl) {
+          lbl.classList.remove('sector-label-active', 'sector-label-in7km');
+          if (matchedSector && matchedSector.id === sector.id) {
+            lbl.classList.add('sector-label-active');
+          } else if (in7kmIds.has(sector.id)) {
+            lbl.classList.add('sector-label-in7km');
+          }
+        }
+        if (circle) {
+          const isCurrent = matchedSector && matchedSector.id === sector.id;
+          circle.setStyle({
+            color: isCurrent ? '#f59e0b' : in7kmIds.has(sector.id) ? '#38bdf8' : '#64748b',
+            fillColor: isCurrent ? '#f59e0b' : in7kmIds.has(sector.id) ? '#0ea5e9' : '#475569',
+            fillOpacity: isCurrent ? 0.18 : 0.08
+          });
+        }
+      });
+    }
+
+    /**
+     * Transition into IDLE state and begin wait timer
+     */
+    function startIdleSession() {
+      if (state.isIdle || !state.currentPos) return;
+      state.isIdle = true;
+      state.idleStartTime = Date.now();
+      state.idleAnchorPos = { lat: state.currentPos.lat, lng: state.currentPos.lng };
+      updateIdleUI();
+      showToast(`Idle detected in ${state.activeSectorName}`);
+    }
+
+    /**
+     * End active IDLE session and record it in the daily log
+     */
+    function endIdleSession() {
+      if (!state.isIdle) return;
+      const now = Date.now();
+      const durationSec = Math.max(1, Math.round((now - state.idleStartTime) / 1000));
+      const startObj = new Date(state.idleStartTime);
+      const endObj = new Date(now);
+
+      // Log sessions lasting at least 10 seconds (or manual stops)
+      if (durationSec >= 10) {
+        state.sessions.unshift({
+          id: now,
+          date: startObj.toLocaleDateString('en-CA'),
+          day: startObj.toLocaleDateString('en-US', { weekday: 'short' }),
+          startTime: startObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          endTime: endObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          durationMins: Math.max(1, Math.round(durationSec / 60)),
+          durationSec,
+          sector: state.activeSectorName,
+          lat: state.idleAnchorPos ? state.idleAnchorPos.lat.toFixed(5) : '',
+          lng: state.idleAnchorPos ? state.idleAnchorPos.lng.toFixed(5) : ''
+        });
+        saveData();
+      }
+
+      state.isIdle = false;
+      state.idleStartTime = null;
+      state.idleAnchorPos = null;
+      state.lowSpeedSince = null;
+      updateIdleUI();
+      updateSummaryBar();
+    }
+
+    /**
+     * Process new GPS or Simulated Coordinates
+     */
+    function handlePositionUpdate(lat, lng, speedKmh = 0, accuracy = 10) {
+      const now = Date.now();
+      const prev = state.currentPos;
+
+      // Update distance driven if moved meaningfully (> 8 meters)
+      if (prev) {
+        const stepMeters = getDistanceMeters(prev.lat, prev.lng, lat, lng);
+        if (stepMeters > 8 && stepMeters < 5000) {
+          state.totalDistanceKm += stepMeters / 1000;
+          state.routePoints.push([lat, lng]);
+          routePolyline.setLatLngs(state.routePoints);
+          saveData();
+        }
+      } else {
+        state.routePoints.push([lat, lng]);
+        routePolyline.setLatLngs(state.routePoints);
+      }
+
+      state.currentPos = { lat, lng, speedKmh, accuracy, timestamp: now };
+
+      // Move vehicle marker & 7km coverage ring
+      driverMarker.setLatLng([lat, lng]);
+      radiusCircle7km.setLatLng([lat, lng]);
+
+      if (state.autoFollow) {
+        map.panTo([lat, lng], { animate: true, duration: 0.5 });
+      }
+
+      // Update speed & accuracy readouts
+      document.getElementById('speedDisplay').textContent = Math.round(speedKmh);
+      document.getElementById('gpsAccuracyText').textContent = `±${Math.round(accuracy)} m`;
+
+      // Check sector match & 7km coverage
+      analyzeSectors(lat, lng);
+
+      // Automatic Idle Detection Logic
+      if (state.isIdle && state.idleAnchorPos) {
+        const driftFromAnchor = getDistanceMeters(
+          state.idleAnchorPos.lat,
+          state.idleAnchorPos.lng,
+          lat,
+          lng
+        );
+        // Vehicle resumed driving if speed > 10 km/h or moved > 80m from idle spot
+        if (speedKmh > 10 || driftFromAnchor > 80) {
+          endIdleSession();
+        }
+      } else {
+        if (speedKmh < IDLE_SPEED_THRESHOLD_KMH) {
+          if (!state.lowSpeedSince) {
+            state.lowSpeedSince = now;
+          } else if ((now - state.lowSpeedSince) / 1000 >= IDLE_TRIGGER_SECONDS) {
+            startIdleSession();
+          }
+        } else {
+          state.lowSpeedSince = null;
+        }
+      }
+
+      updateIdleUI();
+      updateSummaryBar();
+    }
+
+    /**
+     * Refresh Top Status Badge, Pulse Dot, and Live Idle Timer
+     */
+    function updateIdleUI() {
+      const badge = document.getElementById('statusBadge');
+      const dot = document.getElementById('statusDot');
+      const text = document.getElementById('statusText');
+      const timerBox = document.getElementById('idleTimerBox');
+      const timerDisplay = document.getElementById('idleTimerDisplay');
+      const pulseEl = document.getElementById('driverPulseDot');
+      const manualBtnText = document.getElementById('manualIdleBtnText');
+
+      if (state.isIdle && state.idleStartTime) {
+        const elapsedSec = Math.floor((Date.now() - state.idleStartTime) / 1000);
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold tracking-wide uppercase bg-amber-500/25 text-amber-300 border border-amber-500/50';
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping';
+        text.textContent = 'IDLE WAITING';
+
+        timerBox.className = 'shrink-0 text-right bg-amber-500/20 border border-amber-500/50 rounded-xl px-3 py-2 min-w-[96px]';
+        timerDisplay.className = 'text-xl sm:text-2xl font-extrabold font-mono text-amber-300 leading-tight';
+        timerDisplay.textContent = formatDuration(elapsedSec);
+
+        if (pulseEl) pulseEl.classList.add('is-idle');
+        manualBtnText.textContent = 'Resume Drive';
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold tracking-wide uppercase bg-sky-500/20 text-sky-300 border border-sky-500/40';
+        dot.className = 'w-2 h-2 rounded-full bg-sky-400 animate-pulse';
+        text.textContent = state.currentPos ? 'ACTIVE / DRIVING' : 'SEARCHING GPS';
+
+        timerBox.className = 'shrink-0 text-right bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-2 min-w-[96px]';
+        timerDisplay.className = 'text-xl sm:text-2xl font-extrabold font-mono text-slate-400 leading-tight';
+        timerDisplay.textContent = '00:00';
+
+        if (pulseEl) pulseEl.classList.remove('is-idle');
+        manualBtnText.textContent = 'Mark Idle';
+      }
+    }
+
+    /**
+     * Update Bottom Summary Metrics (Distance, Total Idle Mins, Stops)
+     */
+    function updateSummaryBar() {
+      document.getElementById('totalDistanceDisplay').textContent = state.totalDistanceKm.toFixed(1);
+
+      const completedMins = state.sessions.reduce((acc, s) => acc + (s.durationMins || 0), 0);
+      const currentIdleMins = state.isIdle && state.idleStartTime
+        ? Math.floor((Date.now() - state.idleStartTime) / 60000)
+        : 0;
+
+      document.getElementById('totalIdleMinsDisplay').textContent = completedMins + currentIdleMins;
+      document.getElementById('idleStopsCountDisplay').textContent =
+        state.sessions.length + (state.isIdle ? 1 : 0);
+    }
+
+    /**
+     * Start Real Browser Geolocation Watcher
+     */
+    function startLiveGPS() {
+      if (!('geolocation' in navigator)) {
+        showToast('Geolocation not supported; switching to Demo Mode');
+        enableDemoMode(true);
+        return;
+      }
+
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (state.demoMode) return;
+          const { latitude, longitude, speed, accuracy } = pos.coords;
+          const speedKmh = speed !== null && !Number.isNaN(speed) ? speed * 3.6 : 0;
+          handlePositionUpdate(latitude, longitude, speedKmh, accuracy || 15);
+        },
+        (err) => {
+          console.warn('GPS Error:', err.message);
+          if (!state.currentPos && !state.demoMode) {
+            showToast('GPS signal unavailable — tap Demo / Test to try');
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 3000,
+          timeout: 15000
+        }
+      );
+    }
+
+    /**
+     * Enable or Disable Indoor Simulation Mode
+     */
+    function enableDemoMode(enabled) {
+      state.demoMode = enabled;
+      const modeBadge = document.getElementById('modeBadge');
+      const toggleBtn = document.getElementById('toggleDemoModeBtn');
+
+      if (enabled) {
+        modeBadge.classList.remove('hidden');
+        toggleBtn.textContent = 'ON (Simulated)';
+        toggleBtn.className = 'px-4 py-2 rounded-xl font-extrabold text-xs bg-purple-600 text-white border border-purple-400 transition';
+        if (!state.currentPos) {
+          const startSector = JB_SECTORS[0]; // Mount Austin
+          handlePositionUpdate(startSector.lat, startSector.lng, 0, 5);
+          map.setView([startSector.lat, startSector.lng], 12);
+        }
+      } else {
+        modeBadge.classList.add('hidden');
+        toggleBtn.textContent = 'OFF (Using Live GPS)';
+        toggleBtn.className = 'px-4 py-2 rounded-xl font-extrabold text-xs bg-slate-700 text-slate-200 border border-slate-600 transition';
+        startLiveGPS();
+      }
+    }
+
+    /**
+     * Request Screen Wake Lock so Android secondary phone stays awake
+     */
+    async function toggleWakeLock() {
+      const btn = document.getElementById('wakeLockBtn');
+      const icon = document.getElementById('wakeLockIcon');
+
+      if (!('wakeLock' in navigator)) {
+        showToast('Screen Wake Lock not supported on this browser');
+        return;
+      }
+
+      try {
+        if (state.wakeLock) {
+          await state.wakeLock.release();
+          state.wakeLock = null;
+          btn.classList.remove('border-amber-400', 'text-amber-300');
+          icon.textContent = '☀️';
+          showToast('Screen auto-sleep restored');
+        } else {
+          state.wakeLock = await navigator.wakeLock.request('screen');
+          btn.classList.add('border-amber-400', 'text-amber-300');
+          icon.textContent = '🔆';
+          showToast('Screen kept awake for driving');
+          state.wakeLock.addEventListener('release', () => {
+            state.wakeLock = null;
+            btn.classList.remove('border-amber-400', 'text-amber-300');
+            icon.textContent = '☀️';
+          });
+        }
+      } catch (err) {
+        showToast('Could not lock screen awake');
+      }
+    }
+
+    /**
+     * Render Idle Session History inside the Log Modal
+     */
+    function renderSessionLog() {
+      const container = document.getElementById('sessionLogContainer');
+      if (state.sessions.length === 0 && !state.isIdle) {
+        container.innerHTML = `
+          <div class="text-center py-8 text-slate-400">
+            <p class="text-sm font-bold">No idle waiting stops logged yet today.</p>
+            <p class="text-xs mt-1">Stops are recorded automatically when idle or via "Mark Idle".</p>
+          </div>
+        `;
+        return;
+      }
+
+      let html = '';
+
+      if (state.isIdle && state.idleStartTime) {
+        const liveSec = Math.floor((Date.now() - state.idleStartTime) / 1000);
+        html += `
+          <div class="p-3 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-between">
+            <div>
+              <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-amber-500 text-slate-950">ACTIVE NOW</span>
+              <p class="text-sm font-extrabold text-white mt-1">${state.activeSectorName}</p>
+              <p class="text-xs text-amber-200/80">Started ${new Date(state.idleStartTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+            </div>
+            <div class="text-right font-mono font-extrabold text-amber-300 text-lg">
+              ${formatDuration(liveSec)}
+            </div>
+          </div>
+        `;
+      }
+
+      html += state.sessions
+        .map(
+          (s) => `
+          <div class="p-3 rounded-xl bg-slate-800/90 border border-slate-700 flex items-center justify-between">
+            <div>
+              <p class="text-sm font-bold text-white">${s.sector}</p>
+              <p class="text-xs text-slate-400">${s.day}, ${s.date} • ${s.startTime} – ${s.endTime}</p>
+            </div>
+            <div class="text-right">
+              <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-extrabold text-amber-400">
+                ${s.durationMins} min
+              </span>
+            </div>
+          </div>
+        `
+        )
+        .join('');
+
+      container.innerHTML = html;
+    }
+
+    /**
+     * Export Logged Idle Sessions & Route Summary to CSV File
+     */
+    function exportSessionsCSV() {
+      if (state.sessions.length === 0) {
+        showToast('No completed idle sessions to export yet');
+        return;
+      }
+
+      const headers = [
+        'Date',
+        'Day',
+        'Sector',
+        'Start Time',
+        'End Time',
+        'Idle Duration (Mins)',
+        'Latitude',
+        'Longitude',
+        'Daily Driven Distance (km)'
+      ];
+
+      const rows = state.sessions.map((s) => [
+        s.date,
+        s.day,
+        `"${s.sector.replace(/"/g, '""')}"`,
+        s.startTime,
+        s.endTime,
+        s.durationMins,
+        s.lat,
+        s.lng,
+        state.totalDistanceKm.toFixed(2)
+      ]);
+
+      const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+
+      const a = document.createElement('a');
+      const dateStamp = new Date().toLocaleDateString('en-CA');
+      a.href = url;
+      a.download = `JB_Sector_Idle_Log_${dateStamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      showToast('CSV report downloaded');
+    }
+
+    /**
+     * Wire up all UI event listeners
+     */
+    function bindEvents() {
+      // Populate Demo Sector Dropdown
+      const select = document.getElementById('sectorJumpSelect');
+      JB_SECTORS.forEach((s, idx) => {
+        const opt = document.createElement('option');
+        opt.value = idx;
+        opt.textContent = `${idx + 1}. ${s.name}`;
+        select.appendChild(opt);
+      });
+
+      // Recenter on Driver
+      document.getElementById('recenterBtn').addEventListener('click', () => {
+        state.autoFollow = true;
+        if (state.currentPos) {
+          map.setView([state.currentPos.lat, state.currentPos.lng], 14, { animate: true });
+        } else {
+          showToast('Waiting for GPS fix...');
+        }
+      });
+
+      // Fit 7km Radius Ring in View
+      document.getElementById('fitRadiusBtn').addEventListener('click', () => {
+        state.autoFollow = false;
+        if (radiusCircle7km && state.currentPos) {
+          map.fitBounds(radiusCircle7km.getBounds(), { padding: [36, 36] });
+        } else {
+          showToast('Waiting for GPS fix...');
+        }
+      });
+
+      // Toggle Sector Boundaries
+      document.getElementById('toggleZonesBtn').addEventListener('click', () => {
+        state.showZones = !state.showZones;
+        renderSectorOverlays();
+        if (state.currentPos) {
+          analyzeSectors(state.currentPos.lat, state.currentPos.lng);
+        }
+        showToast(state.showZones ? 'Sector zones shown' : 'Sector zones hidden');
+      });
+
+      // Wake Lock Toggle
+      document.getElementById('wakeLockBtn').addEventListener('click', toggleWakeLock);
+
+      // Manual Mark Idle / Resume Drive Button
+      document.getElementById('manualIdleBtn').addEventListener('click', () => {
+        if (!state.currentPos) {
+          enableDemoMode(true);
+        }
+        if (state.isIdle) {
+          endIdleSession();
+          showToast('Idle wait logged & resumed driving');
+        } else {
+          startIdleSession();
+        }
+      });
+
+      // Demo Modal Controls
+      document.getElementById('openDemoBtn').addEventListener('click', () => {
+        document.getElementById('demoModal').classList.remove('hidden');
+      });
+      document.getElementById('closeDemoBtn').addEventListener('click', () => {
+        document.getElementById('demoModal').classList.add('hidden');
+      });
+
+      document.getElementById('toggleDemoModeBtn').addEventListener('click', () => {
+        enableDemoMode(!state.demoMode);
+      });
+
+      document.getElementById('jumpSectorGoBtn').addEventListener('click', () => {
+        enableDemoMode(true);
+        const idx = Number(select.value) || 0;
+        const target = JB_SECTORS[idx];
+        state.autoFollow = true;
+        handlePositionUpdate(target.lat, target.lng, 0, 5);
+        map.fitBounds(radiusCircle7km.getBounds(), { padding: [36, 36] });
+        document.getElementById('demoModal').classList.add('hidden');
+        showToast(`Simulated location: ${target.name}`);
+      });
+
+      document.getElementById('simDriveStepBtn').addEventListener('click', () => {
+        enableDemoMode(true);
+        const base = state.currentPos || JB_SECTORS[0];
+        // Move ~1.2km northeast at 48 km/h
+        const nextLat = base.lat + 0.008;
+        const nextLng = base.lng + 0.008;
+        state.autoFollow = true;
+        handlePositionUpdate(nextLat, nextLng, 48, 8);
+        showToast('Simulated 1.2 km drive segment');
+      });
+
+      document.getElementById('simTapMapHintBtn').addEventListener('click', () => {
+        enableDemoMode(true);
+        document.getElementById('demoModal').classList.add('hidden');
+        showToast('Tap anywhere on the map to place your vehicle');
+      });
+
+      // Log & CSV Modal Controls
+      document.getElementById('openLogBtn').addEventListener('click', () => {
+        renderSessionLog();
+        document.getElementById('logModal').classList.remove('hidden');
+      });
+      document.getElementById('closeLogBtn').addEventListener('click', () => {
+        state.confirmResetPending = false;
+        document.getElementById('clearDataBtn').textContent = 'Reset Day';
+        document.getElementById('logModal').classList.add('hidden');
+      });
+
+      document.getElementById('exportCsvBtn').addEventListener('click', exportSessionsCSV);
+
+      // Two-tap safe reset without browser confirm()
+      document.getElementById('clearDataBtn').addEventListener('click', (e) => {
+        if (!state.confirmResetPending) {
+          state.confirmResetPending = true;
+          e.target.textContent = 'Tap Again to Confirm';
+          setTimeout(() => {
+            state.confirmResetPending = false;
+            e.target.textContent = 'Reset Day';
+          }, 3500);
+          return;
+        }
+
+        state.confirmResetPending = false;
+        e.target.textContent = 'Reset Day';
+        state.routePoints = state.currentPos ? [[state.currentPos.lat, state.currentPos.lng]] : [];
+        state.totalDistanceKm = 0;
+        state.sessions = [];
+        routePolyline.setLatLngs(state.routePoints);
+        saveData();
+        updateSummaryBar();
+        renderSessionLog();
+        showToast('Daily route & idle logs cleared');
+      });
+    }
+
+    // Initialize Application on Window Load
+    window.addEventListener('load', () => {
+      loadSavedData();
+      initMap();
+      bindEvents();
+      updateSummaryBar();
+      startLiveGPS();
+
+      // 1-second tick to keep live Idle Wait Timer ticking smoothly
+      setInterval(() => {
+        if (state.isIdle) {
+          updateIdleUI();
+          updateSummaryBar();
+        }
+      }, 1000);
+    });
+  </script>
+</body>
+</html>
+```
